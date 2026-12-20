@@ -1,13 +1,12 @@
-import Charts
 import SwiftUI
 
 /// The overview: how every project does, read from what is stored.
 ///
 /// The page is built the way a project's dashboard is, and on the same frame: the strip
 /// first, under it one chart running the pane's full width, and the projects under that.
-/// What differs is that the strip is also the switch — Clicks, Visits and Sales each carry a
-/// run of days, so the one the reader lights is the one the chart draws, and the projects
-/// below show that same source. Nothing here polls: the Realtime screen is where the sites
+/// The strip is also the switch, as on a project's dashboard: each figure with a run of days
+/// can be lit, the one the reader lights is the one the chart draws, and the projects below
+/// show that same source. Nothing here polls: the Realtime screen is where the sites
 /// are watched, and this page is where they are compared.
 ///
 /// The figures come from the same stores a project's dashboard reads, so the two never
@@ -96,11 +95,12 @@ struct OverviewScreen: View {
                     fleet: fleet,
                     comparison: OverviewGlance.total(rows),
                     siteCount: rows.count,
+                    drawn: source,
                     source: $state.source
                 )
                 .column()
 
-                FleetChart(run: fleet.run(source), source: source, currency: fleet.currency)
+                SourceChart(run: fleet.run(source), source: source, currency: fleet.currency)
                     .padding(.top, Page.stripInset)
 
                 ProjectTiles(
@@ -179,6 +179,7 @@ extension OverviewSource {
         case .clicks: Palette.blue
         case .impressions: Palette.amber
         case .ctr: Palette.text
+        case .googleAi: Palette.violet
         case .visits: visitsColor
         case .sales: Palette.mint
         }
@@ -280,21 +281,15 @@ enum GrowthReading {
 
 /// The fleet's numbers in one row, in the metric strip's place, and the page's switch.
 ///
-/// Clicks, Visits and Sales each have a run of days behind them, so each can be drawn: the
-/// chosen one carries the headband, the style guide's mark for an active item, and the other
-/// two keep an empty slot for it so a figure that can be chosen looks choosable before it is.
-/// Impressions, the rate, the position and the count of projects have no run and stay inert.
-///
-/// The band is an overlay and takes no room, so this strip stands exactly as tall as a
-/// project's — which is what keeps the chart under it on one line across the app.
+/// Every figure with a run of days behind it is a `SourceChoice`: lighting one draws it in the
+/// chart and on the project tiles. The position and the count of projects have no run that
+/// adds up, and stay inert.
 private struct FleetStrip: View {
     let fleet: FleetTrajectory
     let comparison: PeriodComparison
     let siteCount: Int
+    let drawn: OverviewSource
     @Binding var source: OverviewSource
-
-    /// Which choosable figure the pointer is over.
-    @State private var pointedAt: OverviewSource?
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -311,6 +306,8 @@ private struct FleetStrip: View {
                 tint: comparison.positionDelta.map { GlanceFigure.tint($0, lowerIsBetter: true) }
             )
             gap
+            choice(.googleAi, absent: "No AI data")
+            gap
             Rectangle()
                 .fill(Palette.line)
                 .frame(width: 1, height: 48)
@@ -321,214 +318,22 @@ private struct FleetStrip: View {
             gap
             Metric(title: "Projects", value: String(siteCount))
         }
-        .animation(.snappy(duration: 0.2), value: source)
+        .animation(.snappy(duration: 0.2), value: drawn)
     }
 
-    /// One figure the chart can be drawn for. A source no project has is shown with its
-    /// reason and cannot be chosen: there would be nothing to draw.
-    private func choice(_ chosen: OverviewSource, absent: String? = nil) -> some View {
-        let growth = fleet.growth(chosen)
-        let isActive = source == chosen
-        return Button {
-            source = chosen
-        } label: {
-            Metric(
-                title: chosen.label,
-                value: growth.map { GlanceFigure.figure($0.current, source: chosen, currency: fleet.currency) } ?? "—",
-                // The absolute move, as every other figure in the strip writes it; the
-                // percentage belongs to the project tiles under the chart.
-                change: growth.map { GlanceFigure.move($0, source: chosen, currency: fleet.currency) },
-                tint: growth.flatMap { GlanceFigure.tint($0, source: chosen) },
-                dot: chosen.dot,
-                footnote: growth == nil ? absent : nil
-            )
-            // An overlay, so the mark costs the strip no height and every page's strip stays
-            // the same height. The band sits in the room between the strip and the chart.
-            .overlay(alignment: .bottomLeading) {
-                if growth != nil {
-                    Headband()
-                        .fill(isActive ? Palette.acid : (pointedAt == chosen ? Palette.acid.opacity(0.5) : Palette.line))
-                        .frame(width: 28, height: 3)
-                        .offset(y: 9)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .disabled(growth == nil)
-        .onHover { inside in
-            pointedAt = inside ? chosen : (pointedAt == chosen ? nil : pointedAt)
-        }
-        .help(growth == nil ? (absent ?? "") : "Draw \(chosen.label.lowercased()) in the chart")
-        .accessibilityAddTraits(isActive ? .isSelected : [])
+    private func choice(_ choice: OverviewSource, absent: String? = nil) -> some View {
+        SourceChoice(
+            source: choice,
+            growth: fleet.growth(choice),
+            currency: fleet.currency,
+            absent: absent,
+            drawn: drawn,
+            chosen: $source
+        )
     }
 
     private var gap: some View {
         Spacer(minLength: 24)
-    }
-}
-
-// MARK: - The chart
-
-/// The fleet's chosen source as the pane's floor: the period as a line over a light fill, the
-/// period before as a grey line behind it, one tick under each point, and the baseline as the
-/// only rule. Drawn at the pane's full width with its end dates outside the plot, the way a
-/// project's dashboard draws its own — a chart in a card is an item on the page; a chart
-/// without one is the page's ground.
-///
-/// An earlier run that is a stand-in (one total spread evenly over the days, which is all the
-/// sales report keeps) is dashed, so it never reads as measured days.
-private struct FleetChart: View {
-    let run: ComparisonRun
-    let source: OverviewSource
-    let currency: String?
-
-    @Environment(\.isTabPreview) private var isPreview
-    @State private var hovered: Int?
-
-    var body: some View {
-        if run.current.count >= 2 {
-            VStack(spacing: 6) {
-                plot
-                    .frame(minHeight: Page.chartHeight.lowerBound, maxHeight: Page.chartHeight.upperBound)
-                endLabels
-            }
-        } else {
-            ContentUnavailableView(
-                "Not enough data",
-                systemImage: "chart.xyaxis.line",
-                description: Text("The chart needs at least two days.")
-            )
-            .frame(minHeight: Page.chartHeight.lowerBound)
-        }
-    }
-
-    /// The first and last point, at the two ends of the run. Set outside the chart so the plot
-    /// can reach the pane's edges while the words keep the column inset.
-    private var endLabels: some View {
-        HStack {
-            Text(run.current.first!.date, format: .dateTime.day().month(.abbreviated))
-            Spacer()
-            Text(run.current.last!.date, format: .dateTime.day().month(.abbreviated))
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, Page.columnInset)
-    }
-
-    private var plot: some View {
-        GeometryReader { geometry in
-            let slot = geometry.size.width / CGFloat(max(run.current.count, 1))
-            chart
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    guard !isPreview else { return }
-                    switch phase {
-                    case .active(let location):
-                        hovered = min(max(Int(location.x / slot), 0), run.current.count - 1)
-                    case .ended:
-                        hovered = nil
-                    }
-                }
-                // Always present and shown by opacity, never inserted: a label that came and
-                // went under the pointer would take the hover with it. See `MinuteBars`.
-                .overlay(alignment: .topLeading) {
-                    let index = min(hovered ?? 0, run.current.count - 1)
-                    let centre = slot * (CGFloat(index) + 0.5)
-                    label(index)
-                        .fixedSize()
-                        .alignmentGuide(.leading) { label in
-                            -min(max(centre - label.width / 2, Page.columnInset), max(geometry.size.width - label.width - Page.columnInset, 0))
-                        }
-                        .alignmentGuide(.top) { _ in -8 }
-                        .opacity(hovered == nil ? 0 : 1)
-                        .allowsHitTesting(false)
-                }
-        }
-        .accessibilityHidden(true)
-    }
-
-    /// The point under the pointer: its day, what the line is at, and what the period before
-    /// was on the same day. The numbers are the line's own — see `ComparisonRun`.
-    private func label(_ index: Int) -> some View {
-        HStack(spacing: 6) {
-            Text(run.current[index].date.formatted(.dateTime.day().month(.abbreviated)))
-                .foregroundStyle(.secondary)
-            Text(figure(run.current[index].value))
-                .fontWeight(.semibold)
-            if index < run.previous.count {
-                Text(run.previousIsAverage
-                    ? "was \(figure(run.previous[index])) on average"
-                    : "was \(figure(run.previous[index]))")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .font(.caption)
-        .monospacedDigit()
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: .rect(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-        .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
-    }
-
-    /// A value in the label, in the units of its source.
-    private func figure(_ value: Double) -> String {
-        // The sales run is kept in the currency's major units, as the report's days are.
-        source.isMoney
-            ? Money.format(value * 100, currency: currency)
-            : GlanceFigure.figure(value, source: source, currency: currency)
-    }
-
-    private var chart: some View {
-        Chart {
-            ForEach(Array(run.previous.enumerated()), id: \.offset) { index, value in
-                LineMark(x: .value("Point", index), y: .value("Was", value), series: .value("Run", "was"))
-                    .foregroundStyle(Color.secondary.opacity(0.6))
-                    .lineStyle(StrokeStyle(lineWidth: 1.25, lineJoin: .round, dash: run.previousIsAverage ? [3, 3] : []))
-            }
-            .interpolationMethod(.monotone)
-
-            ForEach(Array(run.current.enumerated()), id: \.offset) { index, point in
-                if source.fills {
-                    AreaMark(x: .value("Point", index), y: .value("Now", point.value), series: .value("Run", "now"))
-                        .foregroundStyle(
-                            LinearGradient(colors: [source.color.opacity(0.16), source.color.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        )
-                }
-                LineMark(x: .value("Point", index), y: .value("Now", point.value), series: .value("Run", "now"))
-                    .foregroundStyle(source.color)
-                    .lineStyle(StrokeStyle(lineWidth: 1.75, lineJoin: .round))
-            }
-            .interpolationMethod(.monotone)
-
-            if let hovered, hovered < run.current.count {
-                RuleMark(x: .value("Point", hovered))
-                    .foregroundStyle(.secondary.opacity(0.6))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                PointMark(x: .value("Point", hovered), y: .value("Now", run.current[hovered].value))
-                    .foregroundStyle(source.color)
-                    .symbolSize(70)
-            }
-        }
-        // A rate keeps its own range: a click-through rate that moves between 8 and 9 percent
-        // drawn from a floor of nothing is a flat line.
-        .chartYScale(domain: .automatic(includesZero: !source.isRate))
-        // The baseline is the only horizontal rule: a hairline at zero.
-        .chartYAxis {
-            AxisMarks(values: [0]) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 1))
-                    .foregroundStyle(Palette.line)
-            }
-        }
-        // One dot under each point. The dates themselves are set outside the plot.
-        .chartXAxis {
-            AxisMarks(values: Array(0..<max(run.current.count, 1))) { _ in
-                AxisTick(centered: false, length: 2, stroke: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .foregroundStyle(Palette.line)
-            }
-        }
-        // Room above the peaks for the label, and none on the sides: the plot is the pane.
-        .chartPlotStyle { plot in plot.padding(.top, 8) }
     }
 }
 
@@ -649,6 +454,7 @@ private struct ProjectTile: View {
             switch source {
             case .clicks, .impressions: return "No search data"
             case .ctr: return "Nothing shown in search"
+            case .googleAi: return "No AI data"
             case .visits: return "No analytics provider"
             case .sales: return "No commerce provider"
             }

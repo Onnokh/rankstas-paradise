@@ -206,4 +206,18 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(days[0].visits?.visitors, 92)
         XCTAssertNil(days[1].visits)
     }
+
+    func testHistoryDaysDecodeWithNullMissingAndPresentGoogleAi() throws {
+        let days = try decode("""
+        [{"date":"2026-09-06","provisional":false,"impressions":10,"clicks":1,"ctr":0.1,"position":5,
+          "googleAi":{"clicks":2,"impressions":40}},
+         {"date":"2026-09-05","provisional":false,"impressions":10,"clicks":1,"ctr":0.1,"position":5,
+          "googleAi":null},
+         {"date":"2026-09-04","provisional":false,"impressions":10,"clicks":1,"ctr":0.1,"position":5}]
+        """, as: [HistoryReportDay].self)
+
+        XCTAssertEqual(days[0].googleAi, GoogleAiDay(clicks: 2, impressions: 40))
+        XCTAssertNil(days[1].googleAi)
+        XCTAssertNil(days[2].googleAi)
+    }
 }

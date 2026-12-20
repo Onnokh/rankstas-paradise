@@ -23,6 +23,7 @@
 		168A70E00727286DF360BCE7 /* LiveFeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1989C1281137C600898DFE1 /* LiveFeedTests.swift */; };
 		178BC0BF1D02C8E160E91749 /* FeedArrivals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76FE0625069CF6A21AD182A2 /* FeedArrivals.swift */; };
 		1A8C3F7BD958EF5188E6A93E /* PlanningPreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 642CA8DCFC916FDF71942E90 /* PlanningPreferencesTests.swift */; };
+		1B64179468B39088F9D524B8 /* SourceChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC8F681B02A88E5F5303F7F1 /* SourceChart.swift */; };
 		1CA76DD10EDFFCD39BA6D88F /* RankingStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15EAE1B69201C1D588D04C18 /* RankingStoreTests.swift */; };
 		209A04C43E5D10AFBDD28CFD /* TabScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B221BE06A0C0C969C69E053 /* TabScreen.swift */; };
 		20E8747A62A7D8ACACA52BD7 /* PeekLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1BE634789533BFD60C75EA7 /* PeekLayoutTests.swift */; };
@@ -203,6 +204,7 @@
 		E1CA89C89C02C407A80DF8C6 /* RankstasParadise.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RankstasParadise.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E744B1CD5971FA6021D26646 /* ProposalsListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProposalsListTests.swift; sourceTree = "<group>"; };
 		EA2D21B2F515AD7A5AC4F90A /* SettingsSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSidebar.swift; sourceTree = "<group>"; };
+		EC8F681B02A88E5F5303F7F1 /* SourceChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceChart.swift; sourceTree = "<group>"; };
 		F0A714F9E6B0DA6A3253E672 /* LiveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTests.swift; sourceTree = "<group>"; };
 		F2F885977F9086E94F894ED3 /* AcquisitionListTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AcquisitionListTests.swift; sourceTree = "<group>"; };
 		F6DA580B10A6029BCEAAE983 /* Freshness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Freshness.swift; sourceTree = "<group>"; };
@@ -354,6 +356,7 @@
 				321E61A9553942809C755B5E /* PeekOverlay.swift */,
 				9E39AF56E6524C71BC8CD647 /* RootView.swift */,
 				DF24CBB6E2E5E52EC3618E09 /* ScreenRail.swift */,
+				EC8F681B02A88E5F5303F7F1 /* SourceChart.swift */,
 				CCE806538483AE3DC0C0C5DC /* TabBar.swift */,
 				1A150D8B80757FCED82E85B5 /* TabContentStack.swift */,
 				04E4DFCE856BDC20C42BB76F /* TabSnapshots.swift */,
@@ -572,6 +575,7 @@
 				C6D7BE2512C62682A35FB625 /* SettingsWindowChrome.swift in Sources */,
 				EAFDF604EC61E9E9F81803FB /* SiteSettingsPage.swift in Sources */,
 				71DC2713A7582A5BDB87DA51 /* SiteTabScreen.swift in Sources */,
+				1B64179468B39088F9D524B8 /* SourceChart.swift in Sources */,
 				880942499CFC9F5FA863E04C /* TabBar.swift in Sources */,
 				015F478EF2D6E6FE0519EB7D /* TabContentStack.swift in Sources */,
 				F9BE1413FD53E51A943A6613 /* TabID.swift in Sources */,

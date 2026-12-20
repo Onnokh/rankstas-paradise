@@ -222,62 +222,50 @@ private struct PeriodSwitch: View {
 
 /// The period's numbers in one row, plain on the panel: a label over a large figure, with
 /// the move against the previous period set small beside it. A hairline separates the Search
-/// Console figures from the Domain Rating, which comes from another source.
+/// Console figures from the providers' and the Domain Rating, which come from other sources.
+///
+/// It is also the chart's switch, as the Overview's strip is: every figure with a run of days
+/// is a `SourceChoice`, and the one lit is the one the chart under the strip draws. The
+/// position and the Domain Rating have no such run and stay inert.
 private struct MetricStrip: View {
+    let project: ProjectTrajectory
     let comparison: PeriodComparison
-    let visits: VisitsComparison?
     let rating: RatingMove?
+    let drawn: OverviewSource
+    @Binding var source: OverviewSource
 
     var body: some View {
-        let stats = comparison.currentStats
         // Justified: the figures sit at the two ends of the column and the gaps between them
         // share the rest, so the row reads as one line across the page rather than a cluster.
         HStack(alignment: .top, spacing: 0) {
-            Metric(
-                title: "Clicks",
-                value: stats.clicks.formatted(.number.precision(.fractionLength(0))),
-                change: comparison.clicks.map { Trend.signed($0.delta, fractionDigits: 0) },
-                tint: comparison.clicks.map { $0.delta >= 0 ? Palette.mint : Palette.coral },
-                dot: TrendChart.clicksColor
-            )
+            choice(.clicks)
             gap
-            Metric(
-                title: "Impressions",
-                value: stats.impressions.formatted(.number.precision(.fractionLength(0))),
-                change: comparison.impressions.map { Trend.signed($0.delta, fractionDigits: 0) },
-                tint: comparison.impressions.map { $0.delta >= 0 ? Palette.mint : Palette.coral },
-                dot: TrendChart.impressionsColor
-            )
+            choice(.impressions)
             gap
-            Metric(
-                title: "Click-through rate",
-                value: stats.ctr.formatted(.percent.precision(.fractionLength(1))),
-                change: comparison.ctrPointsDelta.map { Trend.signed($0, fractionDigits: 1) + "pp" },
-                tint: comparison.ctrPointsDelta.map { $0 >= 0 ? Palette.mint : Palette.coral }
-            )
+            choice(.ctr)
             gap
             Metric(
                 title: "Position",
-                value: stats.position > 0 ? stats.position.formatted(.number.precision(.fractionLength(1))) : "—",
+                value: GlanceFigure.position(comparison.currentStats.position),
                 change: comparison.positionDelta.map { Trend.signed($0, fractionDigits: 1) },
-                // A lower position is the better one.
-                tint: comparison.positionDelta.map { $0 <= 0 ? Palette.mint : Palette.coral }
+                tint: comparison.positionDelta.map { GlanceFigure.tint($0, lowerIsBetter: true) }
             )
+            gap
+            choice(.googleAi, absent: "No AI data")
             gap
             Rectangle()
                 .fill(Palette.line)
                 .frame(width: 1, height: 48)
             gap
             // Visits (sessions) rather than visitors: visits sum over a period, distinct
-            // people do not. The chart's tooltip shows both for a single day.
-            Metric(
-                title: "Visits",
-                value: visits.map { $0.current.formatted(.number.precision(.fractionLength(0))) } ?? "—",
-                change: visits?.trend.map { Trend.signed($0.delta, fractionDigits: 0) },
-                tint: visits?.trend.map { $0.delta >= 0 ? Palette.mint : Palette.coral },
-                dot: visits == nil ? nil : visitsColor,
-                footnote: visits == nil ? "No analytics" : nil
-            )
+            // people do not. The Visits card's tooltip shows both for a single day.
+            choice(.visits, absent: "No analytics")
+            // Only a site that sells has a figure here, unlike the Overview, where some
+            // project of the fleet usually does.
+            if project.sales != nil {
+                gap
+                choice(.sales)
+            }
             gap
             Metric(
                 title: "Domain Rating",
@@ -287,6 +275,18 @@ private struct MetricStrip: View {
                 footnote: rating == nil ? "No reading yet" : nil
             )
         }
+        .animation(.snappy(duration: 0.2), value: drawn)
+    }
+
+    private func choice(_ choice: OverviewSource, absent: String? = nil) -> some View {
+        SourceChoice(
+            source: choice,
+            growth: project.growth(choice),
+            currency: project.sales?.currency,
+            absent: absent,
+            drawn: drawn,
+            chosen: $source
+        )
     }
 
     /// One flexible gap. The minimum keeps the figures apart when the pane is narrow.
@@ -549,9 +549,9 @@ private enum RankMetric: String, CaseIterable, Identifiable {
 
     var color: Color {
         switch self {
-        case .clicks: TrendChart.clicksColor
-        case .impressions: TrendChart.impressionsColor
-        case .visits: visitsColor
+        case .clicks: OverviewSource.clicks.color
+        case .impressions: OverviewSource.impressions.color
+        case .visits: OverviewSource.visits.color
         }
     }
 
@@ -683,238 +683,6 @@ private struct RankingCard: View {
         } else {
             plain
         }
-    }
-}
-
-// MARK: - Chart
-
-/// Impressions and clicks over the period as gradient areas on one value axis, with a hover
-/// rule, point markers and a tooltip. The days Google may still revise continue the same
-/// lines at reduced opacity.
-///
-/// The chart is the one thing on the screen that runs edge to edge. It sits straight on the
-/// panel, with no card, no legend and no value axis: a baseline, a dot per day, and the first
-/// and last dates are all the framing it gets. The metric strip above carries the series dots.
-private struct TrendChart: View {
-    let days: [HistoryReportDay]
-
-    @Environment(\.isTabPreview) private var isPreview
-    @State private var hovered: HistoryReportDay?
-
-    static let impressionsColor = Palette.amber
-    static let clicksColor = Palette.blue
-
-    var body: some View {
-        if days.count >= 2 {
-            VStack(spacing: 6) {
-                chart
-                endLabels
-            }
-        } else {
-            ContentUnavailableView(
-                "Not enough data",
-                systemImage: "chart.xyaxis.line",
-                description: Text("The chart needs at least two days.")
-            )
-            .frame(minHeight: 200)
-        }
-    }
-
-    /// The first and last day, at the two ends of the run. Set outside the chart so the plot
-    /// can reach the pane's edges while the words keep the column inset.
-    private var endLabels: some View {
-        HStack {
-            Text(days.first!.day, format: .dateTime.day().month(.abbreviated))
-            Spacer()
-            Text(days.last!.day, format: .dateTime.day().month(.abbreviated))
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, Page.columnInset)
-    }
-
-    /// Days Google has finalised.
-    private var finalized: [HistoryReportDay] {
-        days.filter { !$0.provisional }
-    }
-
-    /// Days still being revised, starting from the last finalised day so the lines join.
-    private var provisional: [HistoryReportDay] {
-        guard let first = days.firstIndex(where: \.provisional) else { return [] }
-        return Array(days[max(first - 1, 0)...])
-    }
-
-    private var chart: some View {
-        Chart {
-            series(finalized, suffix: "", opacity: 1)
-            series(provisional, suffix: " (provisional)", opacity: 0.45)
-
-            if let hovered {
-                RuleMark(x: .value("Date", hovered.day))
-                    .foregroundStyle(.secondary.opacity(0.6))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    .annotation(
-                        position: .top,
-                        alignment: .leading,
-                        spacing: 10,
-                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
-                    ) {
-                        Tooltip(day: hovered)
-                    }
-                PointMark(x: .value("Date", hovered.day), y: .value("Impressions", hovered.impressions))
-                    .foregroundStyle(Self.impressionsColor)
-                    .symbolSize(70)
-                PointMark(x: .value("Date", hovered.day), y: .value("Clicks", hovered.clicks))
-                    .foregroundStyle(Self.clicksColor)
-                    .symbolSize(70)
-            }
-        }
-        .chartForegroundStyleScale(["Impressions": Self.impressionsColor, "Clicks": Self.clicksColor])
-        .chartLegend(.hidden)
-        .chartYScale(domain: .automatic(includesZero: true))
-        // The baseline is the only horizontal rule: a hairline at zero.
-        .chartYAxis {
-            AxisMarks(values: [0]) { _ in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 1))
-                    .foregroundStyle(Palette.line)
-            }
-        }
-        // One dot under each day. The dates themselves are set outside the plot.
-        .chartXAxis {
-            AxisMarks(values: .stride(by: .day, count: tickStride)) { _ in
-                AxisTick(centered: false, length: 2, stroke: StrokeStyle(lineWidth: 2, lineCap: .round))
-                    .foregroundStyle(Palette.line)
-            }
-        }
-        // Room above the peaks for the tooltip, and none on the sides: the plot is the pane.
-        .chartPlotStyle { plot in
-            plot.padding(.top, 8)
-        }
-        .chartOverlay { proxy in
-            if !isPreview {
-                GeometryReader { geometry in
-                    Rectangle()
-                        .fill(.clear)
-                        .contentShape(Rectangle())
-                        .onContinuousHover { phase in
-                            switch phase {
-                            case .active(let location):
-                                hovered = day(at: location, proxy: proxy, geometry: geometry)
-                            case .ended:
-                                hovered = nil
-                            }
-                        }
-                }
-            }
-        }
-        .frame(minHeight: 200, maxHeight: 300)
-    }
-
-    /// Area and line for both metrics over one run of days. The suffix keeps provisional runs
-    /// as separate series so they are drawn on their own, without adding legend entries.
-    /// The curve is monotone, so a day is a soft crest rather than a corner. Monotone never
-    /// overshoots the data: Catmull-Rom dipped below the baseline between two empty days.
-    @ChartContentBuilder
-    private func series(_ run: [HistoryReportDay], suffix: String, opacity: Double) -> some ChartContent {
-        ForEach(run) { point in
-            AreaMark(
-                x: .value("Date", point.day),
-                y: .value("Impressions", point.impressions),
-                series: .value("Series", "Impressions" + suffix),
-                stacking: .unstacked
-            )
-            .foregroundStyle(Self.gradient(Self.impressionsColor).opacity(opacity))
-
-            // The finalised lines carry the by-series style, which is what feeds the legend.
-            if suffix.isEmpty {
-                LineMark(
-                    x: .value("Date", point.day),
-                    y: .value("Impressions", point.impressions),
-                    series: .value("Series", "Impressions")
-                )
-                .foregroundStyle(by: .value("Series", "Impressions"))
-                .lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            } else {
-                LineMark(
-                    x: .value("Date", point.day),
-                    y: .value("Impressions", point.impressions),
-                    series: .value("Series", "Impressions" + suffix)
-                )
-                .foregroundStyle(Self.impressionsColor.opacity(opacity))
-                .lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            }
-
-            AreaMark(
-                x: .value("Date", point.day),
-                y: .value("Clicks", point.clicks),
-                series: .value("Series", "Clicks" + suffix),
-                stacking: .unstacked
-            )
-            .foregroundStyle(Self.gradient(Self.clicksColor).opacity(opacity))
-
-            if suffix.isEmpty {
-                LineMark(
-                    x: .value("Date", point.day),
-                    y: .value("Clicks", point.clicks),
-                    series: .value("Series", "Clicks")
-                )
-                .foregroundStyle(by: .value("Series", "Clicks"))
-                .lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            } else {
-                LineMark(
-                    x: .value("Date", point.day),
-                    y: .value("Clicks", point.clicks),
-                    series: .value("Series", "Clicks" + suffix)
-                )
-                .foregroundStyle(Self.clicksColor.opacity(opacity))
-                .lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round))
-            }
-        }
-        .interpolationMethod(.monotone)
-    }
-
-    /// Days between ticks: one per day up to a month, then thinned so the dots stay dots.
-    private var tickStride: Int {
-        days.count <= 31 ? 1 : days.count <= 100 ? 3 : 7
-    }
-
-    private func day(at location: CGPoint, proxy: ChartProxy, geometry: GeometryProxy) -> HistoryReportDay? {
-        guard let plotFrame = proxy.plotFrame else { return nil }
-        let origin = geometry[plotFrame].origin
-        guard let date: Date = proxy.value(atX: location.x - origin.x) else { return nil }
-        return days.min { abs($0.day.timeIntervalSince(date)) < abs($1.day.timeIntervalSince(date)) }
-    }
-
-    private static func gradient(_ color: Color) -> LinearGradient {
-        LinearGradient(
-            colors: [color.opacity(0.28), color.opacity(0.02)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-}
-
-private struct Tooltip: View {
-    let day: HistoryReportDay
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(day.day.formatted(.dateTime.day().month(.abbreviated)))
-                .font(.callout.weight(.semibold))
-            Text("Clicks : \(day.clicks.formatted(.number.precision(.fractionLength(0))))")
-            Text("Impressions : \(day.impressions.formatted(.number.precision(.fractionLength(0))))")
-            if day.provisional {
-                Text("Still being revised")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .font(.callout)
-        .monospacedDigit()
-        .padding(12)
-        .background(.regularMaterial, in: .rect(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
-        .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
     }
 }
 
@@ -1466,14 +1234,13 @@ private struct VisitsTooltip: View {
 /// and be left alone while another screen is in front.
 private struct SiteDashboard: View {
     let overview: SiteOverview
-    let state: SiteTabState
+    @Bindable var state: SiteTabState
     let history: HistoryStore
     let rankings: RankingStore
     let live: LiveStore
     let isRefreshing: Bool
 
     @Environment(\.isTabPreview) private var isPreview
-
 
     /// The long daily series when it is loaded, else the dashboard's own 28 days.
     private var days: [HistoryReportDay] {
@@ -1538,13 +1305,37 @@ private struct SiteDashboard: View {
         .padding(.top, Page.screenInset)
     }
 
-    /// A stored period: Search Console figures and chart, then the provider's cards.
+    /// The site read the way the Overview reads each project, so its strip and chart are the
+    /// Overview's own. No plan: the dashboard does not show one.
+    private var project: ProjectTrajectory {
+        ProjectTrajectory.make(
+            overview: overview,
+            series: history.series[overview.id],
+            revenue: revenueReport,
+            targets: nil,
+            coverage: [],
+            period: state.period
+        )
+    }
+
+    /// A stored period: the figures and the chart of the one chosen, then the provider's cards.
     @ViewBuilder
     private var periodBody: some View {
-        MetricStrip(comparison: comparison, visits: visitsComparison, rating: ratingMove)
-            .column()
+        let project = project
+        // The choice, or the clicks when the choice has nothing behind it: the sales chosen
+        // on one period must not leave the chart blank while the next period's report loads.
+        let drawn = project.growth(state.source) == nil ? OverviewSource.clicks : state.source
 
-        TrendChart(days: Array(days.suffix(state.period.days)))
+        MetricStrip(
+            project: project,
+            comparison: comparison,
+            rating: ratingMove,
+            drawn: drawn,
+            source: $state.source
+        )
+        .column()
+
+        SourceChart(run: project.run(drawn), source: drawn, currency: project.sales?.currency)
             .padding(.top, Page.stripInset)
 
         // The analytics provider's two views, side by side under the Search Console

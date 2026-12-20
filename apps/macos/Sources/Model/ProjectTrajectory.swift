@@ -20,6 +20,10 @@ struct ProjectTrajectory: Identifiable, Equatable {
     /// a rate over no impressions is undefined, and a zero would read as "nobody clicked".
     let ctr: Growth?
     let ctrRun: ComparisonRun
+    /// Impressions in AI Overviews and AI Mode: a part of `impressions`, never added to them.
+    /// Nil when no day carries Google AI figures, which Search Console has from 2026-05-18.
+    let googleAi: Growth?
+    let googleAiRun: ComparisonRun
     /// Nil for a site without an analytics provider, or one whose series has not synced.
     let visits: Growth?
     let visitsRun: ComparisonRun
@@ -78,6 +82,17 @@ struct ProjectTrajectory: Identifiable, Equatable {
         let visitsComparison = VisitsComparison(days: days, window: window)
         let visits = visitsComparison.map { Growth(current: $0.current, previous: $0.previous) }
 
+        // Read like the visits: the earlier total counts only the days that carry figures, so
+        // a period reaching back before Search Console had them reads as "nothing to compare".
+        var googleAi: Growth?
+        if days.contains(where: { $0.googleAi != nil }) {
+            let earlier = previous.compactMap { $0.googleAi?.impressions }
+            googleAi = Growth(
+                current: current.reduce(0) { $0 + ($1.googleAi?.impressions ?? 0) },
+                previous: earlier.isEmpty ? nil : earlier.reduce(0, +)
+            )
+        }
+
         var sales: Sales?
         if let revenue, revenue.revenue != nil {
             let now = revenue.days.map { ($0.day, $0.revenue / 100) }
@@ -126,6 +141,13 @@ struct ProjectTrajectory: Identifiable, Equatable {
             impressionsRun: impressionsRun,
             ctr: Rate.over(clicks, impressions),
             ctrRun: ComparisonRun.rate(of: clicksRun, over: impressionsRun),
+            googleAi: googleAi,
+            googleAiRun: ComparisonRun.make(
+                current: current.map { ($0.day, $0.googleAi?.impressions ?? 0) },
+                // An earlier period with no figures is no grey line, rather than one along zero.
+                previous: googleAi?.previous == nil ? [] : previous.map { $0.googleAi?.impressions ?? 0 },
+                period: period
+            ),
             visits: visits,
             visitsRun: ComparisonRun.make(
                 current: current.map { ($0.day, $0.visits?.visits ?? 0) },
@@ -200,9 +222,9 @@ struct Growth: Equatable {
 /// seven-day trailing mean, with each point keeping its own measurement beside the mean it
 /// was drawn at — which made the hero chart unreadable the moment it grew a hover: the line
 /// sat at 700 while the label said 3.918, and the two were both right and impossible to tell
-/// apart. A line that a reader can point at has to be the number they are shown. It is also
-/// how a project's own dashboard draws its days (see `TrendChart`), so a site now draws the
-/// same shape on both pages.
+/// apart. A line that a reader can point at has to be the number they are shown. A project's
+/// own dashboard draws its runs with the same chart, `SourceChart`, so a site draws the same
+/// shape on both pages.
 struct ComparisonRun: Equatable {
     struct Point: Equatable, Identifiable {
         /// The last day the point sums.

@@ -127,15 +127,17 @@ DMG; it needs that tap (`brew tap onnokh/tap`) and push access to it.
   rail and never from the tab bar, so no tab is active while one of them is in front. The peek's grid still holds the
   Overview's summary card on the left, two rows tall; it has no pill, so it fades in as the grid arrives, and choosing it
   opens the Overview. The Overview is the projects compared: the strip sums the
-  sites over a chosen period, and under it one card per project says how it does — the site in a zone of its own
+  sites over a chosen period, a click on any figure with a run of days (clicks, impressions, click-through rate,
+  Google AI, visits, sales) picks what the chart under it draws, and under it one card per project says how it does — the site in a zone of its own
   with what it sold, then Search, Visitors and Plan, each the period against the period before as a percentage
   with a word (Growing, Flat, Slipping at ten percent either way) and as two runs on one small chart, the period
   in the source's colour over the period before in grey. Read from what is stored and never polled. The Realtime is the sites watched: who is on each site now,
   the last half hour by the minute, today so far, and the feed of what visitors are doing — the one screen that polls.
   The rail stands beside every pane: the app icon at the top, the Overview and the Realtime right under it so
   they can be reached from anywhere, a site's own screens centred below, and a stand-in account icon at the bottom.
-  A site tab has four screens, peers chosen from the rail beside the pane: Dashboard, the period's Search
-  Console figures and chart with the provider's cards under them — realtime, visits, revenue, the period's
+  A site tab has four screens, peers chosen from the rail beside the pane: Dashboard, the period's figures
+  with the Overview's switch and chart for the one site (Google AI among them: the impressions from AI Overviews
+  and AI Mode, already part of the impressions), and the provider's cards under them — realtime, visits, revenue, the period's
   events, and where its visits came from as two cards, referrers and channels beside the UTM tags, each row
   a count over a bar with its move against the period before; Registry, which lists
   every target page with its window, phase and keywords; Planning, which judges the plan's keywords on

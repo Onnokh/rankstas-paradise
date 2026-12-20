@@ -78,6 +78,7 @@ final class FleetTrajectoryTests: XCTestCase {
         id: String,
         clicks: Growth,
         impressions: Growth = Growth(current: 0, previous: nil),
+        googleAi: Growth? = nil,
         visits: Growth? = nil,
         sales: (Growth, String)? = nil
     ) -> ProjectTrajectory {
@@ -90,6 +91,8 @@ final class FleetTrajectoryTests: XCTestCase {
             impressionsRun: run([impressions.current]),
             ctr: Rate.over(clicks, impressions),
             ctrRun: ComparisonRun.rate(of: run([clicks.current]), over: run([impressions.current])),
+            googleAi: googleAi,
+            googleAiRun: run(googleAi.map { [$0.current] } ?? []),
             visits: visits,
             visitsRun: run(visits.map { [$0.current] } ?? []),
             sales: sales.map { growth, currency in
@@ -115,6 +118,19 @@ final class FleetTrajectoryTests: XCTestCase {
         XCTAssertNil(fleet.visits)
         XCTAssertNil(fleet.sales)
         XCTAssertNil(fleet.growth(.sales))
+        XCTAssertNil(fleet.growth(.googleAi))
+    }
+
+    /// Google AI is added like the visits: the projects without figures add nothing, and the
+    /// fleet's run is the runs of those with them.
+    func testTheFleetsGoogleAiIsTheProjectsWithFiguresAdded() {
+        let fleet = FleetTrajectory.make([
+            project(id: "a", clicks: Growth(current: 1, previous: nil), googleAi: Growth(current: 40, previous: 10)),
+            project(id: "b", clicks: Growth(current: 1, previous: nil)),
+            project(id: "c", clicks: Growth(current: 1, previous: nil), googleAi: Growth(current: 25, previous: nil)),
+        ])
+        XCTAssertEqual(fleet.growth(.googleAi), Growth(current: 65, previous: 10))
+        XCTAssertEqual(fleet.run(.googleAi).current.map(\.value), [65])
     }
 
     /// One project with a provider is enough for the fleet to have the source; the projects
@@ -209,8 +225,8 @@ final class FleetTrajectoryTests: XCTestCase {
     /// cannot drift apart: the fleet is the projects added.
     func testTheFleetIsTheProjectsAdded() {
         let projects = [
-            project(id: "a", clicks: Growth(current: 10, previous: 5), impressions: Growth(current: 200, previous: 100), visits: Growth(current: 100, previous: 80)),
-            project(id: "b", clicks: Growth(current: 7, previous: 9), impressions: Growth(current: 80, previous: 90), visits: Growth(current: 20, previous: 10)),
+            project(id: "a", clicks: Growth(current: 10, previous: 5), impressions: Growth(current: 200, previous: 100), googleAi: Growth(current: 30, previous: 20), visits: Growth(current: 100, previous: 80)),
+            project(id: "b", clicks: Growth(current: 7, previous: 9), impressions: Growth(current: 80, previous: 90), googleAi: Growth(current: 12, previous: 6), visits: Growth(current: 20, previous: 10)),
         ]
         let fleet = FleetTrajectory.make(projects)
         // The rate is derived rather than added, and is checked on its own above.
