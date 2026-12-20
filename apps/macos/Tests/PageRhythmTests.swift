@@ -123,7 +123,9 @@ final class PageRhythmTests: XCTestCase {
         // Past the hairline itself and any bloom around it.
         let start = Int(hairline) + 4
         for y in start..<rep.pixelsHigh {
-            for x in stride(from: 0, to: rep.pixelsWide, by: 3) where luminance(rep, x, y) > panelLuminance + 0.12 {
+            // Every column: a strip's 1pt hairline is two pixels wide, and a stride would find
+            // it or step over it depending on where the strip's figures happen to put it.
+            for x in 0..<rep.pixelsWide where luminance(rep, x, y) > panelLuminance + 0.12 {
                 return CGFloat(y)
             }
         }
