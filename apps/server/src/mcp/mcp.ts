@@ -261,7 +261,9 @@ export const buildMcpServer = (run: RunTool, market: MarketTool): McpServer => {
         "Per-page metrics for the current and previous window, with verdicts and signals. " +
         "visits (pageviews and visits from the site's analytics provider, same windows) " +
         "is present when the site has one; beside trueTotals.clicks it says how much of " +
-        "a page's traffic is organic search.",
+        "a page's traffic is organic search. googleAi (clicks, impressions, ctr, same " +
+        "windows) is the AI Overviews + AI Mode part of trueTotals; it has no queries " +
+        "or position, and is null when the page has none.",
       inputSchema: {
         site,
         window: z
@@ -283,7 +285,8 @@ export const buildMcpServer = (run: RunTool, market: MarketTool): McpServer => {
     {
       description:
         "Full report for one page: daily series, top queries, plan, baseline, action log, " +
-        "and visits from the site's analytics provider when it has one.",
+        "visits from the site's analytics provider when it has one, and googleAi " +
+        "(AI Overviews + AI Mode, inside trueTotals) as on the pages tool.",
       inputSchema: {
         site,
         path: z.string().describe('Page path starting with "/", e.g. "/pricing".'),
@@ -438,7 +441,9 @@ export const buildMcpServer = (run: RunTool, market: MarketTool): McpServer => {
       description:
         "Daily true site totals (clicks, impressions, ctr, position) for the last N days. " +
         "Each day also carries visits (pageviews, visits, visitors) from the site's " +
-        "analytics provider, or null when it has none.",
+        "analytics provider, or null when it has none, and googleAi (clicks, " +
+        "impressions from AI Overviews + AI Mode, counted inside the day's totals), " +
+        "or null before 2026-05-18 or when not synced.",
       inputSchema: {
         site,
         limit: z
