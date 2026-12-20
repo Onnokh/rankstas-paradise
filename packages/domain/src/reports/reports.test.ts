@@ -475,6 +475,23 @@ beforeAll(async () => {
         note: "Expanded the comparison table.",
       })
       yield* storage.saveVisits(debugVisits, [...dates], "fake")
+      yield* storage.saveGoogleAiTotals(debugGoogleAi, "2026-07-01", "2026-07-12")
+      yield* storage.saveGoogleAiTotals(
+        {
+          site: [],
+          pages: [
+            {
+              date: "2026-06-01",
+              page: `${ORIGIN}/chrome-extension`,
+              clicks: 3,
+              impressions: 30,
+              ctr: 0.1,
+            },
+          ],
+        },
+        "2026-06-01",
+        "2026-06-01",
+      )
     }),
   )
 }, 60_000)
@@ -486,6 +503,28 @@ afterAll(async () => {
 
 const run = <A, E>(effect: Effect.Effect<A, E, Reports.Service>) =>
   runtime.runPromise(effect)
+
+// Google AI fetched for 2026-07-01 .. 07-12 only, with Google answering for
+// 07-01 .. 07-11: two clicks and 50 impressions a day site-wide, one click and
+// 25 impressions of them on /chrome-extension. 07-12 is an empty answer.
+const googleAiDates = dates.filter(
+  (date) => date >= "2026-07-01" && date <= "2026-07-11",
+)
+const debugGoogleAi = {
+  site: googleAiDates.map((date) => ({
+    date,
+    clicks: 2,
+    impressions: 50,
+    ctr: 0.04,
+  })),
+  pages: googleAiDates.map((date) => ({
+    date,
+    page: `${ORIGIN}/chrome-extension`,
+    clicks: 1,
+    impressions: 25,
+    ctr: 0.04,
+  })),
+}
 
 // Flat visits over the whole 56-day fixture: 100 pageviews a day site-wide, 40
 // on /chrome-extension, 30 on /, 5 on a page Search Console never saw, and two
@@ -1321,6 +1360,34 @@ test("historyReport puts each day's visits beside its totals", async () => {
   expect(report.days).toHaveLength(28)
   for (const day of report.days)
     expect(day.visits).toEqual({ pageviews: 100, visits: 60, visitors: 50 })
+})
+
+test("pagesReport and pageReport carry Google AI over the trueTotals windows", async () => {
+  // Current window 2026-06-15 .. 07-12 holds the eleven July days; previous
+  // 05-18 .. 06-14 holds the single June reading.
+  const expected = {
+    current: { clicks: 11, impressions: 275, ctr: 0.04 },
+    previous: { clicks: 3, impressions: 30, ctr: 0.1 },
+  }
+  const report = await run(Reports.use.pagesReport())
+  const byPath = new Map(report.pages.map((page) => [page.path, page.googleAi]))
+  expect(byPath.get("/chrome-extension")).toEqual(expected)
+  expect(byPath.get("/ios-app")).toBeNull()
+  expect(report.note).toContain(
+    "googleAi is Google AI (AI Overviews + AI Mode) from Search Console",
+  )
+
+  const page = await run(Reports.use.pageReport("/chrome-extension"))
+  expect(page.googleAi).toEqual(expected)
+})
+
+test("historyReport puts each day's Google AI beside its totals", async () => {
+  const report = await run(Reports.use.historyReport())
+  const byDate = new Map(report.days.map((day) => [day.date, day.googleAi]))
+  expect(byDate.get("2026-06-30")).toBeNull()
+  expect(byDate.get("2026-07-01")).toEqual({ clicks: 2, impressions: 50 })
+  expect(byDate.get("2026-07-11")).toEqual({ clicks: 2, impressions: 50 })
+  expect(byDate.get("2026-07-12")).toEqual({ clicks: 0, impressions: 0 })
 })
 
 test("dashboardSnapshot carries the provider, its history, and event counts", async () => {

@@ -46,6 +46,38 @@ export const DailyTotals = Schema.Struct({
 }).annotate({ identifier: "DailyTotals" })
 export interface DailyTotals extends Schema.Schema.Type<typeof DailyTotals> {}
 
+// Google AI: the AI Overviews + AI Mode slice of the site's traffic, as Search
+// Console reports it under `scope: "generativeAi"`. Google gives no position for
+// it, and no query breakdown.
+export const GoogleAiSiteDay = Schema.Struct({
+  date: Schema.String,
+  clicks: Schema.Number,
+  impressions: Schema.Number,
+  ctr: Schema.Number,
+}).annotate({ identifier: "GoogleAiSiteDay" })
+export interface GoogleAiSiteDay
+  extends Schema.Schema.Type<typeof GoogleAiSiteDay> {}
+
+export const GoogleAiPageDay = Schema.Struct({
+  date: Schema.String,
+  page: Schema.String,
+  clicks: Schema.Number,
+  impressions: Schema.Number,
+  ctr: Schema.Number,
+}).annotate({ identifier: "GoogleAiPageDay" })
+export interface GoogleAiPageDay
+  extends Schema.Schema.Type<typeof GoogleAiPageDay> {}
+
+export const GoogleAiTotals = Schema.Struct({
+  site: Schema.Array(GoogleAiSiteDay),
+  pages: Schema.Array(GoogleAiPageDay),
+}).annotate({ identifier: "GoogleAiTotals" })
+export interface GoogleAiTotals
+  extends Schema.Schema.Type<typeof GoogleAiTotals> {}
+
+// The first day Search Console has Google AI data for.
+export const googleAiDataStart = "2026-05-18"
+
 export const PageIndexStatus = Schema.Struct({
   targetUrl: Schema.String,
   status: Schema.Literals(["indexed", "not-indexed", "unknown"]),

@@ -90,6 +90,21 @@ built against an older server keeps decoding:
 Visits have no finalization lag: the newest stored day is yesterday (UTC), and
 the last two days are re-fetched on each sync.
 
+### Google AI (AI Overviews + AI Mode)
+
+The daily sync also asks Search Console for the site's Google AI traffic: the
+clicks and impressions it earned in AI Overviews and AI Mode. Google has this
+data from 2026-05-18 on. It is part of the true totals, not added to them, and
+Google gives it no query breakdown and no position. The reports carry it as
+**optional keys**:
+
+- `GET /api/pages` and `GET /api/page` → `googleAi: { current, previous } |
+  null`, each window `{ clicks, impressions, ctr }`, over the same two windows
+  as `trueTotals`. `null` when the page has no Google AI rows in either window.
+- `GET /api/history` → each day carries `googleAi: { clicks, impressions } |
+  null`. `null` for a day before 2026-05-18 or one not synced yet; a synced day
+  Google had nothing for is zeros.
+
 ### Indexing over time
 
 Each target of `GET /api/registry` carries Google's last verdict on the page

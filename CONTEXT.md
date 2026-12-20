@@ -98,6 +98,10 @@ The all-queries metrics with brand queries filtered out. Keyword targets are jud
 **True totals**:
 Clicks and impressions from Google's query-*less* daily totals — the honest headline numbers, including the long-tail traffic Google withholds from per-query rows.
 
+**Google AI**:
+The part of the true totals that Google's AI surfaces (AI Overviews and AI Mode) earned, as Search Console reports it under its `generativeAi` scope. Clicks, impressions, and CTR by day and by page, from 2026-05-18 on. Counted inside the true totals, not added to them. Google gives it no Query breakdown and no position.
+_Avoid_: "AI traffic" (it is search clicks, not visits); "SGE".
+
 **Window**:
 A rolling N-day period (default 28). Reports compare the current window against the previous one.
 

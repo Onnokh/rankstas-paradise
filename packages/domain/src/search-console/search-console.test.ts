@@ -430,6 +430,137 @@ test("daily totals request fresh data; query breakdowns stay finalized", async (
   for (const call of breakdown) expect(call.dataState).toBe("final")
 })
 
+// Records the JSON body of every searchAnalytics/query call and answers each
+// with the rows `respond` picks for it.
+const recordingHttp = (
+  bodies: Array<Record<string, unknown>>,
+  respond: (body: Record<string, unknown>) => ReadonlyArray<unknown>,
+) =>
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request, url) => {
+      if (url.href.includes("oauth2.googleapis.com/token"))
+        return Effect.succeed(
+          jsonResponse(request, 200, {
+            access_token: "sa-access",
+            expires_in: 3600,
+          }),
+        )
+      const encoded = (request.body as { body: Uint8Array }).body
+      const body = JSON.parse(new TextDecoder().decode(encoded))
+      bodies.push(body)
+      return Effect.succeed(jsonResponse(request, 200, { rows: respond(body) }))
+    }),
+  )
+
+test("Google AI totals come from one range query per dimension set, without position", async () => {
+  await writeServiceAccountKey()
+
+  const bodies: Array<Record<string, unknown>> = []
+  const http = recordingHttp(bodies, (body) =>
+    (body.dimensions as ReadonlyArray<string>).includes("page")
+      ? [
+          {
+            keys: ["2026-06-01", "https://example.com/a"],
+            clicks: 2,
+            impressions: 40,
+            ctr: 0.05,
+          },
+          {
+            keys: ["2026-06-02", "https://example.com/b"],
+            clicks: 1,
+            impressions: 10,
+            ctr: 0.1,
+          },
+        ]
+      : [
+          { keys: ["2026-06-01"], clicks: 2, impressions: 40, ctr: 0.05 },
+          { keys: ["2026-06-02"], clicks: 1, impressions: 10, ctr: 0.1 },
+        ],
+  )
+
+  const totals = await SearchConsole.use
+    .fetchGoogleAiTotals("2026-06-01", "2026-06-03")
+    .pipe(Effect.provide(buildLayer(http)), Effect.runPromise)
+
+  expect(bodies).toEqual([
+    {
+      startDate: "2026-06-01",
+      endDate: "2026-06-03",
+      dimensions: ["date"],
+      type: "web",
+      rowLimit: 25_000,
+      startRow: 0,
+      dataState: "all",
+      scope: "generativeAi",
+    },
+    {
+      startDate: "2026-06-01",
+      endDate: "2026-06-03",
+      dimensions: ["date", "page"],
+      type: "web",
+      rowLimit: 25_000,
+      startRow: 0,
+      dataState: "all",
+      scope: "generativeAi",
+    },
+  ])
+  expect(totals).toEqual({
+    site: [
+      { date: "2026-06-01", clicks: 2, impressions: 40, ctr: 0.05 },
+      { date: "2026-06-02", clicks: 1, impressions: 10, ctr: 0.1 },
+    ],
+    pages: [
+      {
+        date: "2026-06-01",
+        page: "https://example.com/a",
+        clicks: 2,
+        impressions: 40,
+        ctr: 0.05,
+      },
+      {
+        date: "2026-06-02",
+        page: "https://example.com/b",
+        clicks: 1,
+        impressions: 10,
+        ctr: 0.1,
+      },
+    ],
+  })
+})
+
+test("daily totals still ask for one unscoped day per request", async () => {
+  await writeServiceAccountKey()
+
+  const bodies: Array<Record<string, unknown>> = []
+  const http = recordingHttp(bodies, () => [])
+
+  await SearchConsole.use
+    .fetchDailyTotals(["2024-01-01"])
+    .pipe(Effect.provide(buildLayer(http)), Effect.runPromise)
+
+  expect(bodies).toEqual([
+    {
+      startDate: "2024-01-01",
+      endDate: "2024-01-01",
+      dimensions: [],
+      type: "web",
+      rowLimit: 25_000,
+      startRow: 0,
+      dataState: "all",
+    },
+    {
+      startDate: "2024-01-01",
+      endDate: "2024-01-01",
+      dimensions: ["page"],
+      type: "web",
+      rowLimit: 25_000,
+      startRow: 0,
+      dataState: "all",
+    },
+  ])
+})
+
 test("a malformed service-account key fails as an auth error", async () => {
   // Missing private_key — there is no second credential to fall back to, so this
   // must surface rather than turn into a confusing downstream failure.

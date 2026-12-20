@@ -30,6 +30,8 @@ import { CurrentSite } from "../sites/current-site.ts"
 import {
   type DailySnapshot,
   type DailyTotals,
+  type GoogleAiSiteDay,
+  type GoogleAiTotals,
   type PageIndexStatus,
 } from "../search-console/schema.ts"
 import { type RegistryEntry } from "../registry/schema.ts"
@@ -39,6 +41,7 @@ import {
   type DomainRatingDay,
   type AcquisitionWindowRow,
   type EventWindowRow,
+  type GoogleAiMetrics,
   type HistoryDay,
   type IndexCoverageDay,
   type LogEntry,
@@ -71,6 +74,14 @@ export interface Interface {
   readonly saveDailyTotals: (
     totals: DailyTotals,
     fetchedDates: ReadonlyArray<string>,
+  ) => Effect.Effect<void, StorageError>
+  // Record one Google AI fetch over the inclusive range: page rows in the range
+  // are replaced, site rows upserted, and an in-range day Google returned
+  // nothing for is stored as zeros unless a reading is already held.
+  readonly saveGoogleAiTotals: (
+    totals: GoogleAiTotals,
+    start: string,
+    end: string,
   ) => Effect.Effect<void, StorageError>
   readonly savePageIndexStatuses: (
     statuses: ReadonlyArray<PageIndexStatus>,
@@ -146,6 +157,9 @@ export interface Interface {
 
   // --- freshness / coverage queries ---
   readonly missingDailyTotalDates: (
+    dates: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string>, StorageError>
+  readonly missingGoogleAiDates: (
     dates: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<string>, StorageError>
   readonly missingSnapshotDates: (
@@ -257,6 +271,10 @@ export interface Interface {
   readonly historyWithPending: (
     limit?: number,
   ) => Effect.Effect<ReadonlyArray<HistoryDay>, StorageError>
+  // The stored Google AI site days from `start` on, oldest first.
+  readonly googleAiDays: (
+    start: string,
+  ) => Effect.Effect<ReadonlyArray<GoogleAiSiteDay>, StorageError>
   readonly opportunityDigest: (
     entries: ReadonlyArray<RegistryEntry>,
   ) => Effect.Effect<OpportunityDigest, StorageError>
@@ -349,6 +367,7 @@ export const use = serviceUse(Service)
 // --- pure helpers (ported verbatim from the legacy source) ---
 
 const zeroMetrics: Metrics = { impressions: 0, clicks: 0, ctr: 0, position: 0 }
+const zeroGoogleAi: GoogleAiMetrics = { clicks: 0, impressions: 0, ctr: 0 }
 
 const dateDaysBefore = (date: string, days: number) => {
   const value = new Date(`${date}T00:00:00.000Z`)
@@ -552,6 +571,22 @@ export const layer = Layer.effect(
         impressions integer not null,
         ctr real not null,
         position real not null,
+        collected_at text not null default current_timestamp,
+        primary key (date, page)
+      )`,
+      `create table if not exists google_ai_site_daily (
+        date text primary key,
+        clicks integer not null,
+        impressions integer not null,
+        ctr real not null,
+        collected_at text not null default current_timestamp
+      )`,
+      `create table if not exists google_ai_page_daily (
+        date text not null,
+        page text not null,
+        clicks integer not null,
+        impressions integer not null,
+        ctr real not null,
         collected_at text not null default current_timestamp,
         primary key (date, page)
       )`,
@@ -793,6 +828,11 @@ export const layer = Layer.effect(
           .map((row) => ({ ...row, provisional: row.date > cutoff }))
           .slice(-limit) as ReadonlyArray<HistoryDay>
       })
+
+    const googleAiDaysI = (start: string) =>
+      sql<GoogleAiSiteDay>`
+        select date, clicks, impressions, ctr from google_ai_site_daily
+        where date >= ${start} order by date`
 
     const opportunityDigestI = (entries: ReadonlyArray<RegistryEntry>) =>
       Effect.gen(function* () {
@@ -1253,6 +1293,22 @@ export const layer = Layer.effect(
             from page_daily
             where date between ${start} and ${end}
             group by page`
+        const googleAiWindow = (start: string, end: string) =>
+          Effect.map(
+            sql<GoogleAiMetrics & { readonly page: string }>`
+              select page, sum(clicks) as clicks, sum(impressions) as impressions,
+                     sum(clicks) * 1.0 / sum(impressions) as ctr
+              from google_ai_page_daily
+              where date between ${start} and ${end}
+              group by page`,
+            (rows) =>
+              new Map(
+                rows.map(({ page, ...metrics }) => [
+                  page,
+                  metrics as GoogleAiMetrics,
+                ]),
+              ),
+          )
         const asMap = (rows: ReadonlyArray<Grouped>) =>
           new Map(rows.map(({ page, ...metrics }) => [page, metrics as Metrics]))
         const nonBrandCurrent = asMap(
@@ -1267,6 +1323,8 @@ export const layer = Layer.effect(
         )
         const trueCurrent = asMap(yield* totalsWindow(currentStart, latestDate))
         const truePrevious = asMap(yield* totalsWindow(previousStart, previousEnd))
+        const aiCurrent = yield* googleAiWindow(currentStart, latestDate)
+        const aiPrevious = yield* googleAiWindow(previousStart, previousEnd)
         const pages = [
           ...new Set([
             ...allCurrent.keys(),
@@ -1289,6 +1347,13 @@ export const layer = Layer.effect(
               ? {
                   current: trueCurrent.get(page) ?? zeroMetrics,
                   previous: truePrevious.get(page) ?? zeroMetrics,
+                }
+              : null,
+          googleAi:
+            aiCurrent.has(page) || aiPrevious.has(page)
+              ? {
+                  current: aiCurrent.get(page) ?? zeroGoogleAi,
+                  previous: aiPrevious.get(page) ?? zeroGoogleAi,
                 }
               : null,
         }))
@@ -1473,6 +1538,40 @@ export const layer = Layer.effect(
               on conflict(date, page) do update set
                 clicks = excluded.clicks, impressions = excluded.impressions,
                 ctr = excluded.ctr, position = excluded.position, collected_at = current_timestamp`
+        }),
+      )
+
+    // The Google AI twin of saveDailyTotals, over a range: empty days are
+    // stored as zeros for the same reason, and never over a stored reading.
+    const saveGoogleAiTotalsI = (
+      totals: GoogleAiTotals,
+      start: string,
+      end: string,
+    ) =>
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`delete from google_ai_page_daily where date between ${start} and ${end}`
+          for (const row of totals.site)
+            yield* sql`
+              insert into google_ai_site_daily (date, clicks, impressions, ctr)
+              values (${row.date}, ${row.clicks}, ${row.impressions}, ${row.ctr})
+              on conflict(date) do update set
+                clicks = excluded.clicks, impressions = excluded.impressions,
+                ctr = excluded.ctr, collected_at = current_timestamp`
+          const returned = new Set(totals.site.map((row) => row.date))
+          for (let date = start; date <= end; date = dateDaysBefore(date, -1))
+            if (!returned.has(date))
+              yield* sql`
+                insert into google_ai_site_daily (date, clicks, impressions, ctr)
+                values (${date}, 0, 0, 0)
+                on conflict(date) do nothing`
+          for (const row of totals.pages)
+            yield* sql`
+              insert into google_ai_page_daily (date, page, clicks, impressions, ctr)
+              values (${row.date}, ${row.page}, ${row.clicks}, ${row.impressions}, ${row.ctr})
+              on conflict(date, page) do update set
+                clicks = excluded.clicks, impressions = excluded.impressions,
+                ctr = excluded.ctr, collected_at = current_timestamp`
         }),
       )
 
@@ -1793,6 +1892,13 @@ export const layer = Layer.effect(
     const missingDailyTotalDatesI = (dates: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         const rows = yield* sql<{ date: string }>`select date from site_daily`
+        const stored = new Set(rows.map((row) => row.date))
+        return [...new Set(dates)].filter((date) => !stored.has(date))
+      })
+
+    const missingGoogleAiDatesI = (dates: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const rows = yield* sql<{ date: string }>`select date from google_ai_site_daily`
         const stored = new Set(rows.map((row) => row.date))
         return [...new Set(dates)].filter((date) => !stored.has(date))
       })
@@ -2252,6 +2358,10 @@ export const layer = Layer.effect(
         saveSnapshotsI(snapshots, fetchedDates).pipe(mapErr("saveSnapshots")),
       saveDailyTotals: (totals, fetchedDates) =>
         saveDailyTotalsI(totals, fetchedDates).pipe(mapErr("saveDailyTotals")),
+      saveGoogleAiTotals: (totals, start, end) =>
+        saveGoogleAiTotalsI(totals, start, end).pipe(
+          mapErr("saveGoogleAiTotals"),
+        ),
       savePageIndexStatuses: (statuses) =>
         savePageIndexStatusesI(statuses).pipe(mapErr("savePageIndexStatuses")),
       recordIndexCoverage: (keywordTargets) =>
@@ -2305,6 +2415,8 @@ export const layer = Layer.effect(
         domainRatingHistoryI(limit).pipe(mapErr("domainRatingHistory")),
       missingDailyTotalDates: (dates) =>
         missingDailyTotalDatesI(dates).pipe(mapErr("missingDailyTotalDates")),
+      missingGoogleAiDates: (dates) =>
+        missingGoogleAiDatesI(dates).pipe(mapErr("missingGoogleAiDates")),
       missingSnapshotDates: (dates) =>
         missingSnapshotDatesI(dates).pipe(mapErr("missingSnapshotDates")),
       recentlySyncedDates: (dates, maxAgeHours) =>
@@ -2326,6 +2438,7 @@ export const layer = Layer.effect(
       finalizationCutoff: () => Effect.sync(finalizationCutoffValue),
       historyWithPending: (limit) =>
         historyWithPendingI(limit).pipe(mapErr("historyWithPending")),
+      googleAiDays: (start) => googleAiDaysI(start).pipe(mapErr("googleAiDays")),
       opportunityDigest: (entries) =>
         opportunityDigestI(entries).pipe(mapErr("opportunityDigest")),
       targetPerformance: (targetUrl, inventoryTotal) =>

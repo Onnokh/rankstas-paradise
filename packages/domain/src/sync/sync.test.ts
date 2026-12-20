@@ -19,6 +19,7 @@ import { Config } from "../config/config.ts"
 import {
   type DailySnapshot,
   type DailyTotals,
+  type GoogleAiTotals,
   type PageIndexInspection,
 } from "../search-console/schema.ts"
 import { SearchConsoleHttpError } from "../search-console/schema.ts"
@@ -77,6 +78,7 @@ const inventoryEntry = { ...registryEntry, keyword: "", targetUrl: "/login" }
 interface Recorder {
   snapshotFetches: Array<ReadonlyArray<string>>
   totalFetches: Array<ReadonlyArray<string>>
+  googleAiFetches: Array<readonly [string, string]>
   inspectFetches: Array<ReadonlyArray<string>>
   visitFetches: Array<ReadonlyArray<string>>
   revenueFetches: Array<ReadonlyArray<string>>
@@ -115,6 +117,23 @@ const searchConsoleMock = (recorder: Recorder) =>
           })),
           pages: [],
         } satisfies DailyTotals
+      }),
+    // Google answers for the first day of the range only; the rest are empty.
+    fetchGoogleAiTotals: (start, end) =>
+      Effect.sync(() => {
+        recorder.googleAiFetches.push([start, end])
+        return {
+          site: [{ date: start, clicks: 2, impressions: 30, ctr: 0.0667 }],
+          pages: [
+            {
+              date: start,
+              page: "https://example.com/widgets",
+              clicks: 2,
+              impressions: 30,
+              ctr: 0.0667,
+            },
+          ],
+        } satisfies GoogleAiTotals
       }),
     fetchPageIndexStatuses: (targetUrls) =>
       Effect.sync(() => {
@@ -322,6 +341,7 @@ beforeEach(() => {
   recorder = {
     snapshotFetches: [],
     totalFetches: [],
+    googleAiFetches: [],
     inspectFetches: [],
     visitFetches: [],
     revenueFetches: [],
@@ -596,6 +616,81 @@ test("a failing analytics provider does not fail the Search Console sync", async
     expect((await broken.runPromise(Storage.use.visitsSummary())).days).toBe(0)
   } finally {
     await broken.dispose()
+  }
+})
+
+// --- Google AI --------------------------------------------------------------
+
+test("Google AI is fetched as one range, and an empty day is not asked for again", async () => {
+  const summary = await run(Sync.use.syncSearchConsole())
+
+  // The tracked window's first day through the newest daily-totals day.
+  expect(recorder.googleAiFetches).toEqual([[daysAgo(30), daysAgo(1)]])
+  expect(summary).toContain("Google AI totals for 30 days;")
+  const days = await run(Storage.use.googleAiDays(daysAgo(30)))
+  expect(days).toHaveLength(30)
+  expect(days[0]).toEqual({
+    date: daysAgo(30),
+    clicks: 2,
+    impressions: 30,
+    ctr: 0.0667,
+  })
+  expect(days[10]).toEqual({ date: daysAgo(20), clicks: 0, impressions: 0, ctr: 0 })
+
+  // Every day is stored now, the empty ones as zeros, so the second run asks
+  // only for the reconcile and provisional tail.
+  await run(Sync.use.syncSearchConsole())
+  expect(recorder.googleAiFetches).toEqual([
+    [daysAgo(30), daysAgo(1)],
+    [daysAgo(7), daysAgo(1)],
+  ])
+})
+
+test("Google AI is never asked for days before Search Console has it", async () => {
+  // A site tracked since January.
+  await run(
+    Storage.use.saveSnapshots([
+      {
+        date: "2026-01-01",
+        query: "widget",
+        page: "https://example.com/widgets",
+        device: "DESKTOP",
+        country: "usa",
+        clicks: 1,
+        impressions: 10,
+        ctr: 0.1,
+        position: 5,
+      },
+    ]),
+  )
+
+  await run(Sync.use.syncSearchConsole())
+
+  expect(recorder.googleAiFetches).toEqual([["2026-05-18", daysAgo(1)]])
+})
+
+test("a failing Google AI fetch does not fail the Search Console sync", async () => {
+  const failingGoogleAi = Layer.mock(SearchConsole.Service)({
+    fetchSearchConsoleSnapshots: () => Effect.succeed([]),
+    fetchDailyTotals: () => Effect.succeed({ site: [], pages: [] }),
+    fetchPageIndexStatuses: () => Effect.succeed({ inspections: [], failed: 0 }),
+    fetchGoogleAiTotals: () =>
+      Effect.fail(
+        new SearchConsoleHttpError({
+          message: "Search Console rejected the scope.",
+          status: 400,
+        }),
+      ),
+  })
+  const own = makeRuntime(dir, dbPath, recorder, failingGoogleAi)
+  try {
+    const summary = await own.runPromise(Sync.use.syncSearchConsole())
+    expect(summary).toContain("daily totals for 30 days;")
+    expect(summary).not.toContain("Google AI")
+    expect(await own.runPromise(Storage.use.latestCheckedAt())).not.toBeNull()
+    expect(await own.runPromise(Storage.use.googleAiDays("2026-01-01"))).toEqual([])
+  } finally {
+    await own.dispose()
   }
 })
 

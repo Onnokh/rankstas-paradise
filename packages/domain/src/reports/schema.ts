@@ -16,6 +16,7 @@ import { RevenueDay, RevenueStatus, TodaySales } from "../revenue/schema.ts"
 import {
   AcquisitionWindowRow,
   EventWindowRow,
+  GoogleAiWindow,
   HistoryDay,
   IndexStatus,
   LogEntry,
@@ -69,6 +70,14 @@ export const VisitsDayReport = Schema.Struct({
 }).annotate({ identifier: "VisitsDayReport" })
 export interface VisitsDayReport
   extends Schema.Schema.Type<typeof VisitsDayReport> {}
+
+// One day of Google AI (AI Overviews + AI Mode) for the history report.
+export const GoogleAiDayReport = Schema.Struct({
+  clicks: Schema.Number,
+  impressions: Schema.Number,
+}).annotate({ identifier: "GoogleAiDayReport" })
+export interface GoogleAiDayReport
+  extends Schema.Schema.Type<typeof GoogleAiDayReport> {}
 
 // A registry entry summarized for display (entrySummary()).
 export const EntrySummary = Schema.Struct({
@@ -330,6 +339,9 @@ export const PageReportRow = Schema.Struct({
   // provider or no visits synced yet. Beside trueTotals.clicks this says how
   // much of a page's traffic is organic search.
   visits: Schema.optional(Schema.NullOr(VisitsWindowReport)),
+  // The Google AI (AI Overviews + AI Mode) part of trueTotals over the same
+  // two windows, ctr rounded; null when the page has none in either window.
+  googleAi: Schema.optional(Schema.NullOr(GoogleAiWindow)),
 }).annotate({ identifier: "PageReportRow" })
 export interface PageReportRow
   extends Schema.Schema.Type<typeof PageReportRow> {}
@@ -391,6 +403,8 @@ export const PageReport = Schema.Struct({
   actions: Schema.Array(LogEntry),
   // As on PageReportRow.
   visits: Schema.optional(Schema.NullOr(VisitsWindowReport)),
+  // As on PageReportRow.
+  googleAi: Schema.optional(Schema.NullOr(GoogleAiWindow)),
 }).annotate({ identifier: "PageReport" })
 export interface PageReport extends Schema.Schema.Type<typeof PageReport> {}
 
@@ -744,6 +758,9 @@ export const HistoryReport = Schema.Struct({
       // The same day's site visits from the analytics provider, or null when
       // the site has none or that day is not synced yet.
       visits: Schema.optional(Schema.NullOr(VisitsDayReport)),
+      // The same day's Google AI (AI Overviews + AI Mode), or null for a day
+      // before Search Console has it or not synced yet.
+      googleAi: Schema.optional(Schema.NullOr(GoogleAiDayReport)),
     }),
   ),
 }).annotate({ identifier: "HistoryReport" })

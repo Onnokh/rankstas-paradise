@@ -30,6 +30,8 @@ import { Sitemap } from "../sitemap/sitemap.ts"
 import { Storage } from "../storage/storage.ts"
 import {
   type ActionKind,
+  type GoogleAiMetrics,
+  type GoogleAiWindow,
   type LogEntry,
   type LogKind,
   logKinds,
@@ -455,6 +457,7 @@ export const layer = Layer.effect(
                   visits: hasVisits
                     ? visitsWindow(visitsByPath.get(path))
                     : null,
+                  googleAi: tidyGoogleAi(row?.googleAi),
                 }
               })
               .sort(
@@ -470,7 +473,7 @@ export const layer = Layer.effect(
                 previousStart: overview.previousStart,
                 previousEnd: overview.previousEnd,
               },
-              note: "nonBrand/allQueries come from stored query rows (anonymized long tail excluded); trueTotals come from query-less daily totals and are the real numbers. Keyword targets are judged on nonBrand, inventory pages on allQueries.",
+              note: "nonBrand/allQueries come from stored query rows (anonymized long tail excluded); trueTotals come from query-less daily totals and are the real numbers. googleAi is Google AI (AI Overviews + AI Mode) from Search Console over the same windows; it is counted inside trueTotals and has no query breakdown or position. Keyword targets are judged on nonBrand, inventory pages on allQueries.",
               pages,
             }
           }),
@@ -583,6 +586,7 @@ export const layer = Layer.effect(
               signals: pageSignals.map((signal) => signalSummary(signal, origin)),
               actions,
               visits,
+              googleAi: tidyGoogleAi(overviewRow?.googleAi),
             }
           }),
         ),
@@ -1044,12 +1048,22 @@ export const layer = Layer.effect(
                 },
               ]),
             )
+            const googleAiDays = days[0]
+              ? yield* storage.googleAiDays(days[0].date)
+              : []
+            const googleAiByDate = new Map(
+              googleAiDays.map((day) => [
+                day.date,
+                { clicks: day.clicks, impressions: day.impressions },
+              ]),
+            )
             return {
               days: days.map((day) => ({
                 date: day.date,
                 provisional: day.provisional ?? false,
                 ...tidy(day),
                 visits: visitsByDate.get(day.date) ?? null,
+                googleAi: googleAiByDate.get(day.date) ?? null,
               })),
             }
           }),
@@ -1427,6 +1441,20 @@ export const tidyWindow = (window: {
   deltaImpressions: window.current.impressions - window.previous.impressions,
   deltaClicks: window.current.clicks - window.previous.clicks,
 })
+
+const tidyGoogleAiMetrics = (metrics: GoogleAiMetrics): GoogleAiMetrics => ({
+  clicks: metrics.clicks,
+  impressions: metrics.impressions,
+  ctr: Number(metrics.ctr.toFixed(4)),
+})
+
+const tidyGoogleAi = (window: GoogleAiWindow | null | undefined) =>
+  window
+    ? {
+        current: tidyGoogleAiMetrics(window.current),
+        previous: tidyGoogleAiMetrics(window.previous),
+      }
+    : null
 
 // Reduce a full-URL page to a site-relative path when it is on the active site.
 export const pathOf = (page: string, origin: string): string =>

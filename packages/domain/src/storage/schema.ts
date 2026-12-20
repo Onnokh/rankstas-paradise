@@ -163,6 +163,23 @@ const MetricsWindow = Schema.Struct({
   previous: Metrics,
 })
 
+// Google AI (AI Overviews + AI Mode) summed over a window. No position: Google
+// reports none for it.
+export const GoogleAiMetrics = Schema.Struct({
+  clicks: Schema.Number,
+  impressions: Schema.Number,
+  ctr: Schema.Number,
+}).annotate({ identifier: "GoogleAiMetrics" })
+export interface GoogleAiMetrics
+  extends Schema.Schema.Type<typeof GoogleAiMetrics> {}
+
+export const GoogleAiWindow = Schema.Struct({
+  current: GoogleAiMetrics,
+  previous: GoogleAiMetrics,
+}).annotate({ identifier: "GoogleAiWindow" })
+export interface GoogleAiWindow
+  extends Schema.Schema.Type<typeof GoogleAiWindow> {}
+
 export const PageWindowRow = Schema.Struct({
   page: Schema.String,
   // Query-row sums excluding brand queries.
@@ -171,6 +188,9 @@ export const PageWindowRow = Schema.Struct({
   allQueries: MetricsWindow,
   // Query-less daily totals — the true numbers — or null when unavailable.
   trueTotals: Schema.NullOr(MetricsWindow),
+  // The Google AI part of trueTotals over the same windows, or null when the
+  // page has none in either.
+  googleAi: Schema.NullOr(GoogleAiWindow),
 }).annotate({ identifier: "PageWindowRow" })
 export interface PageWindowRow
   extends Schema.Schema.Type<typeof PageWindowRow> {}
