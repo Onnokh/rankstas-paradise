@@ -30,6 +30,7 @@ import { serviceUse } from "../service-use.ts"
 import {
   type DailySnapshot,
   type DailyTotals,
+  type GoogleAiTotals,
   type PageDailyTotal,
   type PageIndexInspection,
   type PageIndexStatus,
@@ -52,6 +53,12 @@ export interface Interface {
   readonly fetchDailyTotals: (
     dates: ReadonlyArray<string>,
   ) => Effect.Effect<DailyTotals, SearchConsoleError>
+  // Google AI site and per-page daily totals over the inclusive range, each
+  // set in one range query rather than one request per day.
+  readonly fetchGoogleAiTotals: (
+    start: string,
+    end: string,
+  ) => Effect.Effect<GoogleAiTotals, SearchConsoleError>
   // URL-inspection index statuses for the given fully-qualified target URLs.
   readonly fetchPageIndexStatuses: (
     targetUrls: ReadonlyArray<string>,
@@ -104,9 +111,27 @@ const SearchRow = Schema.Struct({
   ctr: Schema.Number,
   position: Schema.Number,
 })
-const SearchAnalyticsResponse = Schema.Struct({
-  rows: Schema.optional(Schema.Array(SearchRow)),
+// Google AI rows carry no position.
+const GoogleAiRow = Schema.Struct({
+  keys: Schema.optional(Schema.Array(Schema.String)),
+  clicks: Schema.Number,
+  impressions: Schema.Number,
+  ctr: Schema.Number,
 })
+
+interface QueryOptions {
+  readonly startDate: string
+  readonly endDate: string
+  readonly dimensions: ReadonlyArray<string>
+  readonly dataState: "final" | "all"
+  readonly scope?: "generativeAi"
+}
+
+const dayQuery = (
+  date: string,
+  dimensions: ReadonlyArray<string>,
+  dataState: "final" | "all" = "final",
+): QueryOptions => ({ startDate: date, endDate: date, dimensions, dataState })
 
 const UrlInspectionResponse = Schema.Struct({
   inspectionResult: Schema.optional(
@@ -389,39 +414,37 @@ export const layer = Layer.effect(
     const queryRequest = (
       property: string,
       accessToken: string,
-      date: string,
-      dimensions: ReadonlyArray<string>,
+      options: QueryOptions,
       startRow: number,
-      dataState: "final" | "all",
     ) =>
       HttpClientRequest.post(queryEndpoint(property)).pipe(
         HttpClientRequest.bearerToken(accessToken),
         HttpClientRequest.bodyJsonUnsafe({
-          startDate: date,
-          endDate: date,
-          dimensions,
+          startDate: options.startDate,
+          endDate: options.endDate,
+          dimensions: options.dimensions,
           type: "web",
           rowLimit,
           startRow,
-          dataState,
+          dataState: options.dataState,
+          ...(options.scope ? { scope: options.scope } : {}),
         }),
       )
 
     // Page through searchAnalytics/query until a short page signals the end.
-    const queryAllRows = (
+    const queryAllRows = <Row>(
       property: string,
-      date: string,
-      dimensions: ReadonlyArray<string>,
-      dataState: "final" | "all" = "final",
-    ): Effect.Effect<
-      ReadonlyArray<Schema.Schema.Type<typeof SearchRow>>,
-      SearchConsoleError
-    > =>
+      options: QueryOptions,
+      row: Schema.Codec<Row, unknown>,
+    ): Effect.Effect<ReadonlyArray<Row>, SearchConsoleError> =>
       Effect.gen(function* () {
-        const rows: Array<Schema.Schema.Type<typeof SearchRow>> = []
+        const response = Schema.Struct({
+          rows: Schema.optional(Schema.Array(row)),
+        })
+        const rows: Array<Row> = []
         for (let startRow = 0; ; startRow += rowLimit) {
-          const result = yield* authedJson(SearchAnalyticsResponse, (token) =>
-            queryRequest(property, token, date, dimensions, startRow, dataState),
+          const result = yield* authedJson(response, (token) =>
+            queryRequest(property, token, options, startRow),
           )
           const pageRows = result.rows ?? []
           rows.push(...pageRows)
@@ -444,12 +467,11 @@ export const layer = Layer.effect(
         const site = yield* currentSite.current()
         const snapshots: Array<DailySnapshot> = []
         for (const date of dates) {
-          const rows = yield* queryAllRows(site.property, date, [
-            "query",
-            "page",
-            "device",
-            "country",
-          ])
+          const rows = yield* queryAllRows(
+            site.property,
+            dayQuery(date, ["query", "page", "device", "country"]),
+            SearchRow,
+          )
           for (const row of rows) {
             snapshots.push({
               date,
@@ -473,7 +495,11 @@ export const layer = Layer.effect(
           const siteTotals: Array<SiteDailyTotal> = []
           const pages: Array<PageDailyTotal> = []
           for (const date of dates) {
-            const siteRows = yield* queryAllRows(site.property, date, [], "all")
+            const siteRows = yield* queryAllRows(
+              site.property,
+              dayQuery(date, [], "all"),
+              SearchRow,
+            )
             const siteRow = siteRows[0]
             if (siteRow)
               siteTotals.push({
@@ -485,9 +511,8 @@ export const layer = Layer.effect(
               })
             const pageRows = yield* queryAllRows(
               site.property,
-              date,
-              ["page"],
-              "all",
+              dayQuery(date, ["page"], "all"),
+              SearchRow,
             )
             for (const row of pageRows) {
               pages.push({
@@ -501,6 +526,43 @@ export const layer = Layer.effect(
             }
           }
           return { site: siteTotals, pages } satisfies DailyTotals
+        },
+      ),
+
+      fetchGoogleAiTotals: Effect.fn("SearchConsole.fetchGoogleAiTotals")(
+        function* (start: string, end: string) {
+          const site = yield* currentSite.current()
+          const range = {
+            startDate: start,
+            endDate: end,
+            dataState: "all",
+            scope: "generativeAi",
+          } as const
+          const siteRows = yield* queryAllRows(
+            site.property,
+            { ...range, dimensions: ["date"] },
+            GoogleAiRow,
+          )
+          const pageRows = yield* queryAllRows(
+            site.property,
+            { ...range, dimensions: ["date", "page"] },
+            GoogleAiRow,
+          )
+          return {
+            site: siteRows.map((row) => ({
+              date: row.keys?.[0] ?? "",
+              clicks: row.clicks,
+              impressions: row.impressions,
+              ctr: row.ctr,
+            })),
+            pages: pageRows.map((row) => ({
+              date: row.keys?.[0] ?? "",
+              page: row.keys?.[1] ?? "",
+              clicks: row.clicks,
+              impressions: row.impressions,
+              ctr: row.ctr,
+            })),
+          } satisfies GoogleAiTotals
         },
       ),
 
