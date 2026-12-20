@@ -217,6 +217,92 @@ test("an empty response never overwrites a reading already stored", async () => 
   expect(day?.clicks).toBe(4)
 })
 
+const googleAiTotals = {
+  site: [
+    { date: "2026-06-01", clicks: 3, impressions: 60, ctr: 0.05 },
+    { date: "2026-06-02", clicks: 1, impressions: 20, ctr: 0.05 },
+  ],
+  pages: [
+    {
+      date: "2026-06-01",
+      page: "https://example.com/widgets",
+      clicks: 3,
+      impressions: 60,
+      ctr: 0.05,
+    },
+  ],
+}
+
+test("saveGoogleAiTotals stores the range, empty days as zeros, and is idempotent", async () => {
+  const range = ["2026-05-31", "2026-06-01", "2026-06-02", "2026-06-03"]
+  const expectedDays = [
+    { date: "2026-06-01", clicks: 3, impressions: 60, ctr: 0.05 },
+    { date: "2026-06-02", clicks: 1, impressions: 20, ctr: 0.05 },
+    { date: "2026-06-03", clicks: 0, impressions: 0, ctr: 0 },
+  ]
+
+  await run(Storage.use.saveGoogleAiTotals(googleAiTotals, "2026-06-01", "2026-06-03"))
+  expect(await run(Storage.use.missingGoogleAiDates(range))).toEqual(["2026-05-31"])
+  expect(await run(Storage.use.googleAiDays("2026-05-01"))).toEqual(expectedDays)
+
+  await run(Storage.use.saveGoogleAiTotals(googleAiTotals, "2026-06-01", "2026-06-03"))
+  expect(await run(Storage.use.googleAiDays("2026-05-01"))).toEqual(expectedDays)
+  const db = new Database(dbPath)
+  const pageRows = db.query("select count(*) as n from google_ai_page_daily").get()
+  db.close()
+  expect(pageRows).toEqual({ n: 1 })
+
+  // A transient empty answer leaves the stored site readings alone.
+  await run(
+    Storage.use.saveGoogleAiTotals({ site: [], pages: [] }, "2026-06-01", "2026-06-03"),
+  )
+  expect(await run(Storage.use.googleAiDays("2026-05-01"))).toEqual(expectedDays)
+})
+
+test("pagesWindowOverview carries each page's Google AI window", async () => {
+  await run(
+    Storage.use.saveSnapshots([
+      snapshot({ date: "2026-06-28" }),
+      snapshot({ date: "2026-06-28", page: "https://example.com/other" }),
+    ]),
+  )
+  // Current window 2026-06-01 .. 2026-06-28; previous 2026-05-04 .. 2026-05-31.
+  await run(
+    Storage.use.saveGoogleAiTotals(
+      {
+        site: [],
+        pages: [
+          ...googleAiTotals.pages,
+          {
+            date: "2026-06-20",
+            page: "https://example.com/widgets",
+            clicks: 1,
+            impressions: 40,
+            ctr: 0.025,
+          },
+          {
+            date: "2026-05-20",
+            page: "https://example.com/widgets",
+            clicks: 1,
+            impressions: 10,
+            ctr: 0.1,
+          },
+        ],
+      },
+      "2026-05-18",
+      "2026-06-28",
+    ),
+  )
+
+  const overview = await run(Storage.use.pagesWindowOverview())
+  const byPage = new Map(overview.rows.map((row) => [row.page, row.googleAi]))
+  expect(byPage.get("https://example.com/widgets")).toEqual({
+    current: { clicks: 4, impressions: 100, ctr: 0.04 },
+    previous: { clicks: 1, impressions: 10, ctr: 0.1 },
+  })
+  expect(byPage.get("https://example.com/other")).toBeNull()
+})
+
 test("saveDailyTotals feeds pagesWindowOverview true totals + coverage", async () => {
   await run(
     Storage.use.saveSnapshots([
