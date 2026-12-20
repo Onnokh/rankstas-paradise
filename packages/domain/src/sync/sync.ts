@@ -12,6 +12,7 @@ import { DomainRating } from "../domain-rating/domain-rating.ts"
 import { KeywordMetrics } from "../keyword-metrics/keyword-metrics.ts"
 import { Registry } from "../registry/registry.ts"
 import { Revenue } from "../revenue/revenue.ts"
+import { googleAiDataStart } from "../search-console/schema.ts"
 import { SearchConsole } from "../search-console/search-console.ts"
 import { type SitemapPage } from "../sitemap/schema.ts"
 import { serviceUse } from "../service-use.ts"
@@ -215,6 +216,30 @@ export const layer = Layer.effect(
       return { provider: status.provider, days: dates.length }
     })
 
+    // The Google AI refresh: one range fetch from the earliest day that is
+    // missing or still being revised, through the newest day the daily totals
+    // reach. Null when there is nothing to ask for.
+    const syncGoogleAi = Effect.fnUntraced(function* (
+      trackingStart: string,
+      end: string,
+      trailing: ReadonlyArray<string>,
+    ) {
+      const range = datesBetween(
+        trackingStart > googleAiDataStart ? trackingStart : googleAiDataStart,
+        end,
+      )
+      const inRange = new Set(range)
+      const due = [
+        ...(yield* storage.missingGoogleAiDates(range)),
+        ...trailing.filter((date) => inRange.has(date)),
+      ].sort()
+      const start = due[0]
+      if (!start) return null
+      const totals = yield* searchConsole.fetchGoogleAiTotals(start, end)
+      yield* storage.saveGoogleAiTotals(totals, start, end)
+      return { days: datesBetween(start, end).length }
+    })
+
     // The revenue refresh, on the visits' terms: the missing days of the
     // tracked range plus the stale part of the reconcile window, fetched from
     // the site's commerce provider and saved in canonical form. Null for a
@@ -376,6 +401,19 @@ export const layer = Layer.effect(
           : { site: [], pages: [] }
       yield* storage.saveDailyTotals(totals, totalDates)
 
+      // Google AI is a newer, separate report: logged like visits so a sync
+      // never fails over it.
+      const googleAi = yield* syncGoogleAi(trackingStart, freshestThrough, [
+        ...reconciliationDates(),
+        ...provisionalDates,
+      ]).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            `The Google AI sync failed: ${Cause.pretty(cause)}`,
+          ).pipe(Effect.as(null)),
+        ),
+      )
+
       const site = yield* currentSite.current()
       const entries = yield* registry.loadRegistry()
       const targetUrls = [
@@ -461,7 +499,7 @@ export const layer = Layer.effect(
         inspection.failed > 0
           ? `${inspection.inspections.length} indexed-status checks saved (${freshUrls.size} cached); ${inspection.failed} unavailable`
           : `${inspection.inspections.length} indexed-status checks saved (${freshUrls.size} cached)`
-      return `Saved ${snapshots.length} Search Console rows across ${plan.dates.length} finalized days (${plan.missing.length} missing, ${plan.recent.length} reconciled); daily totals for ${totalDates.length} days; ${inspectionSummary}; finalized through ${finalizedThrough}, provisional to ${freshestThrough}. Sitemap: ${sitemapPages.length || "cached"} pages.${rating ? ` Domain Rating: ${rating.rating}.` : ""}${visits ? ` Visits: ${visits.days} days from ${visits.provider}.` : ""}${sales ? ` Revenue: ${sales.days} days from ${sales.provider}.` : ""}${keywords && keywords.requests > 0 ? ` Keyword metrics: ${keywords.answered} of ${keywords.asked} keywords in ${keywords.requests} request(s)${keywords.unreported > 0 ? `, ${keywords.unreported} too rare for the vendor to report` : ""}.` : ""}`
+      return `Saved ${snapshots.length} Search Console rows across ${plan.dates.length} finalized days (${plan.missing.length} missing, ${plan.recent.length} reconciled); daily totals for ${totalDates.length} days;${googleAi ? ` Google AI totals for ${googleAi.days} days;` : ""} ${inspectionSummary}; finalized through ${finalizedThrough}, provisional to ${freshestThrough}. Sitemap: ${sitemapPages.length || "cached"} pages.${rating ? ` Domain Rating: ${rating.rating}.` : ""}${visits ? ` Visits: ${visits.days} days from ${visits.provider}.` : ""}${sales ? ` Revenue: ${sales.days} days from ${sales.provider}.` : ""}${keywords && keywords.requests > 0 ? ` Keyword metrics: ${keywords.answered} of ${keywords.asked} keywords in ${keywords.requests} request(s)${keywords.unreported > 0 ? `, ${keywords.unreported} too rare for the vendor to report` : ""}.` : ""}`
     })
 
     const runBackfill = Effect.fn("Sync.backfillSearchConsole")(function* (
