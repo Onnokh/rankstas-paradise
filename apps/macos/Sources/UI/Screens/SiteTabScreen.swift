@@ -225,6 +225,7 @@ private struct PeriodSwitch: View {
 /// Console figures from the Domain Rating, which comes from another source.
 private struct MetricStrip: View {
     let comparison: PeriodComparison
+    let googleAi: GoogleAiComparison?
     let visits: VisitsComparison?
     let rating: RatingMove?
 
@@ -264,6 +265,16 @@ private struct MetricStrip: View {
                 tint: comparison.positionDelta.map { $0 <= 0 ? Palette.mint : Palette.coral }
             )
             gap
+            // A cell holds one figure, so the AI clicks are in its hover help.
+            Metric(
+                title: "Google AI",
+                value: googleAi.map { $0.current.impressions.formatted(.number.precision(.fractionLength(0))) } ?? "—",
+                change: googleAi?.impressions.map { Trend.signed($0.delta, fractionDigits: 0) },
+                tint: googleAi?.impressions.map { $0.delta >= 0 ? Palette.mint : Palette.coral },
+                footnote: googleAi == nil ? "No AI data" : nil
+            )
+            .help(googleAiHelp)
+            gap
             Rectangle()
                 .fill(Palette.line)
                 .frame(width: 1, height: 48)
@@ -287,6 +298,13 @@ private struct MetricStrip: View {
                 footnote: rating == nil ? "No reading yet" : nil
             )
         }
+    }
+
+    private var googleAiHelp: String {
+        guard let googleAi else { return "No AI Overviews or AI Mode figures for this period" }
+        let clicks = googleAi.current.clicks.formatted(.number.precision(.fractionLength(0)))
+        let change = googleAi.clicks.map { " (\(Trend.signed($0.delta, fractionDigits: 0)))" } ?? ""
+        return "Impressions in AI Overviews and AI Mode, already counted in Impressions. \(clicks) clicks\(change)."
     }
 
     /// One flexible gap. The minimum keeps the figures apart when the pane is narrow.
@@ -903,6 +921,9 @@ private struct Tooltip: View {
                 .font(.callout.weight(.semibold))
             Text("Clicks : \(day.clicks.formatted(.number.precision(.fractionLength(0))))")
             Text("Impressions : \(day.impressions.formatted(.number.precision(.fractionLength(0))))")
+            if let googleAi = day.googleAi {
+                Text("Google AI : \(googleAi.impressions.formatted(.number.precision(.fractionLength(0)))) impressions · \(googleAi.clicks.formatted(.number.precision(.fractionLength(0)))) clicks")
+            }
             if day.provisional {
                 Text("Still being revised")
                     .font(.caption)
@@ -1541,8 +1562,13 @@ private struct SiteDashboard: View {
     /// A stored period: Search Console figures and chart, then the provider's cards.
     @ViewBuilder
     private var periodBody: some View {
-        MetricStrip(comparison: comparison, visits: visitsComparison, rating: ratingMove)
-            .column()
+        MetricStrip(
+            comparison: comparison,
+            googleAi: GoogleAiComparison(days: days, window: state.period.days),
+            visits: visitsComparison,
+            rating: ratingMove
+        )
+        .column()
 
         TrendChart(days: Array(days.suffix(state.period.days)))
             .padding(.top, Page.stripInset)

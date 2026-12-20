@@ -135,7 +135,8 @@ DMG; it needs that tap (`brew tap onnokh/tap`) and push access to it.
   The rail stands beside every pane: the app icon at the top, the Overview and the Realtime right under it so
   they can be reached from anywhere, a site's own screens centred below, and a stand-in account icon at the bottom.
   A site tab has four screens, peers chosen from the rail beside the pane: Dashboard, the period's Search
-  Console figures and chart with the provider's cards under them — realtime, visits, revenue, the period's
+  Console figures (Google AI among them: the impressions from AI Overviews and AI Mode, already part of the
+  impressions, with the clicks on hover) and chart with the provider's cards under them — realtime, visits, revenue, the period's
   events, and where its visits came from as two cards, referrers and channels beside the UTM tags, each row
   a count over a bar with its move against the period before; Registry, which lists
   every target page with its window, phase and keywords; Planning, which judges the plan's keywords on

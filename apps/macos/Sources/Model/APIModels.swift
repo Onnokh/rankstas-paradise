@@ -111,6 +111,9 @@ struct HistoryReportDay: Codable, Sendable, Equatable, Identifiable {
     /// The same day as the site's analytics provider counted it. Nil when the site has no
     /// provider, the day is not synced yet, or the series came from an older server or cache.
     var visits: VisitsDay? = nil
+    /// The day's Google AI traffic. Nil before Search Console has it (2026-05-18), for a day
+    /// not synced yet, or from an older server or cache.
+    var googleAi: GoogleAiDay? = nil
 
     var id: String { date }
 
@@ -130,6 +133,13 @@ struct VisitsDay: Codable, Sendable, Equatable {
     let pageviews: Double
     let visits: Double
     let visitors: Double
+}
+
+/// Clicks and impressions earned in AI Overviews and AI Mode. Part of the day's Search
+/// Console clicks and impressions, never added to them.
+struct GoogleAiDay: Codable, Sendable, Equatable {
+    let clicks: Double
+    let impressions: Double
 }
 
 /// `/api/events`: the site's custom events over a window, strongest first.
