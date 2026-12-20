@@ -95,35 +95,6 @@ struct VisitsComparison: Equatable {
     var trend: Trend? { previous.map { Trend(current: current, previous: $0) } }
 }
 
-/// Google AI (AI Overviews and AI Mode) over a period against the period before it, each the
-/// sum of its days. A subset of the period's Search Console clicks and impressions, not an
-/// addition to them. Nil when no day of the series carries Google AI figures; `previous` is
-/// nil when the earlier period has none, as Search Console only has them from 2026-05-18.
-struct GoogleAiComparison: Equatable {
-    let current: GoogleAiDay
-    let previous: GoogleAiDay?
-
-    init?(days: [HistoryReportDay], window: Int) {
-        guard days.contains(where: { $0.googleAi != nil }) else { return nil }
-        let count = days.count
-        current = Self.sum(days.suffix(window))
-        let earlier = days[max(0, count - window * 2)..<max(0, count - window)].filter { $0.googleAi != nil }
-        previous = earlier.isEmpty ? nil : Self.sum(earlier)
-    }
-
-    var clicks: Trend? { previous.map { Trend(current: current.clicks, previous: $0.clicks) } }
-    var impressions: Trend? { previous.map { Trend(current: current.impressions, previous: $0.impressions) } }
-
-    private static func sum(_ days: some Sequence<HistoryReportDay>) -> GoogleAiDay {
-        days.reduce(GoogleAiDay(clicks: 0, impressions: 0)) { total, day in
-            GoogleAiDay(
-                clicks: total.clicks + (day.googleAi?.clicks ?? 0),
-                impressions: total.impressions + (day.googleAi?.impressions ?? 0)
-            )
-        }
-    }
-}
-
 /// A count and how it moved against the previous period.
 struct Trend: Equatable {
     let delta: Double

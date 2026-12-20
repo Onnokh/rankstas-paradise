@@ -27,6 +27,9 @@ enum Palette {
     static let mint = Color(nsColor: srgb(0x42D3A2))
     /// The warm half of a two-series chart.
     static let amber = Color(nsColor: srgb(0xFFB54A))
+    /// Google AI: the impressions AI Overviews and AI Mode made. Every other identity colour
+    /// already names a source or a meaning, and coral would read as an alarm.
+    static let violet = Color(nsColor: srgb(0xA98BFF))
 
     // MARK: Surfaces
 

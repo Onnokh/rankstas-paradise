@@ -1,12 +1,11 @@
 import Foundation
 
-/// A source the Overview can draw across every project: the three that carry a run of days.
-///
-/// Impressions, the click-through rate and the position have runs too, but they are read
-/// from the same source as the clicks and never answer a different question about a project;
-/// the plan has no daily run at all. So these three are what the page's chart offers.
+/// A source a strip can draw: each carries a run of days, so lighting its figure puts that run
+/// in the chart under the strip. The Overview draws it across every project, a site's
+/// dashboard for the one site. The position has a run too, but a mean position does not add
+/// up across days or projects, and the plan has no daily run at all, so neither is offered.
 enum OverviewSource: String, CaseIterable, Identifiable, Sendable {
-    case clicks, impressions, ctr, visits, sales
+    case clicks, impressions, ctr, googleAi, visits, sales
 
     var id: String { rawValue }
 
@@ -16,6 +15,7 @@ enum OverviewSource: String, CaseIterable, Identifiable, Sendable {
         case .clicks: "Clicks"
         case .impressions: "Impressions"
         case .ctr: "Click-through rate"
+        case .googleAi: "Google AI"
         case .visits: "Visits"
         case .sales: "Sales"
         }
@@ -27,6 +27,7 @@ enum OverviewSource: String, CaseIterable, Identifiable, Sendable {
         case .clicks: "clicks"
         case .impressions: "impressions"
         case .ctr: ""
+        case .googleAi: "AI impressions"
         case .visits: "visits"
         case .sales: "sold"
         }
@@ -50,6 +51,7 @@ extension ProjectTrajectory {
         case .clicks: clicks
         case .impressions: impressions
         case .ctr: ctr
+        case .googleAi: googleAi
         case .visits: visits
         case .sales: sales?.growth
         }
@@ -62,6 +64,7 @@ extension ProjectTrajectory {
         case .clicks: clicksRun
         case .impressions: impressionsRun
         case .ctr: ctrRun
+        case .googleAi: googleAiRun
         case .visits: visitsRun
         case .sales: sales?.run ?? ComparisonRun(current: [], previous: [], previousIsAverage: false)
         }
@@ -87,6 +90,9 @@ struct FleetTrajectory: Equatable {
     /// rates. See `Rate`.
     let ctr: Growth?
     let ctrRun: ComparisonRun
+    /// Nil when no project has a day of Google AI figures.
+    let googleAi: Growth?
+    let googleAiRun: ComparisonRun
     /// Nil when no project has an analytics provider with anything to show.
     let visits: Growth?
     let visitsRun: ComparisonRun
@@ -110,6 +116,8 @@ struct FleetTrajectory: Equatable {
             impressionsRun: impressionsRun,
             ctr: Rate.over(clicks, impressions),
             ctrRun: ComparisonRun.rate(of: clicksRun, over: impressionsRun),
+            googleAi: total(projects, source: .googleAi),
+            googleAiRun: ComparisonRun.sum(projects.map { $0.run(.googleAi) }),
             visits: total(projects, source: .visits),
             visitsRun: ComparisonRun.sum(projects.map { $0.run(.visits) }),
             sales: total(projects, source: .sales),
@@ -125,6 +133,7 @@ struct FleetTrajectory: Equatable {
         case .clicks: clicks
         case .impressions: impressions
         case .ctr: ctr
+        case .googleAi: googleAi
         case .visits: visits
         case .sales: sales
         }
@@ -135,6 +144,7 @@ struct FleetTrajectory: Equatable {
         case .clicks: clicksRun
         case .impressions: impressionsRun
         case .ctr: ctrRun
+        case .googleAi: googleAiRun
         case .visits: visitsRun
         case .sales: salesRun
         }

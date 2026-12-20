@@ -108,6 +108,56 @@ final class ProjectTrajectoryTests: XCTestCase {
         XCTAssertEqual(project.clicksRun.previous.count, 28)
     }
 
+    // MARK: Google AI
+
+    /// Fourteen days of June, the last seven the period. Each day has 1,000 impressions, and
+    /// `googleAi(n)` of them in Google AI, or none when it returns nil.
+    private func project(googleAi: (Int) -> Double?) -> ProjectTrajectory {
+        let days = (1...14).map { n in
+            HistoryReportDay(
+                date: String(format: "2026-06-%02d", n),
+                provisional: false,
+                impressions: 1_000,
+                clicks: 100,
+                ctr: 0.1,
+                position: 5,
+                googleAi: googleAi(n).map { GoogleAiDay(clicks: $0 / 10, impressions: $0) }
+            )
+        }
+        return ProjectTrajectory.make(
+            overview: SiteOverview(site: Site(id: "s", name: "S", origin: "https://s.test"), dashboard: nil, errorMessage: nil),
+            series: days,
+            revenue: nil,
+            targets: nil,
+            coverage: [],
+            period: .d7
+        )
+    }
+
+    func testGoogleAiSumsItsImpressionsOverThePeriodAndThePeriodBefore() {
+        let project = self.project { Double($0 * 10) }
+        XCTAssertEqual(project.googleAi, Growth(current: 770, previous: 280))
+        XCTAssertEqual(project.growth(.googleAi), Growth(current: 770, previous: 280))
+        XCTAssertEqual(project.run(.googleAi).current.map(\.value), [80, 90, 100, 110, 120, 130, 140])
+        XCTAssertEqual(project.run(.googleAi).previous, [10, 20, 30, 40, 50, 60, 70])
+        XCTAssertEqual(project.impressions.current, 7_000, "Google AI is part of the impressions, never added to them")
+    }
+
+    func testASiteWithNoGoogleAiDayHasNoGoogleAi() {
+        let project = self.project { _ in nil }
+        XCTAssertNil(project.googleAi)
+        XCTAssertNil(project.growth(.googleAi))
+    }
+
+    /// Search Console's Google AI figures start mid-series: the period before has none, so
+    /// there is a total but nothing to set it against, and no grey line along zero.
+    func testGoogleAiThatOnlyJustStartedHasNoPeriodBefore() {
+        let project = self.project { $0 > 7 ? 20 : nil }
+        XCTAssertEqual(project.googleAi, Growth(current: 140, previous: nil))
+        XCTAssertEqual(project.googleAiRun.current.map(\.value), [20, 20, 20, 20, 20, 20, 20])
+        XCTAssertEqual(project.googleAiRun.previous, [])
+    }
+
     private func target(_ path: String, phase: String, indexed: String?, impressions: Double, clicks: Double, keywords: Int) -> RegistryTarget {
         RegistryTarget(
             targetUrl: path,

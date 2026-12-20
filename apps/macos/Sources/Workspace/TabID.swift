@@ -54,6 +54,8 @@ final class SiteTabState {
     var screen: SiteScreen = .dashboard
     /// The span the metric cards and chart cover.
     var period: Period = .d28
+    /// Which source the dashboard's chart draws, chosen from its strip, as on the Overview.
+    var source: OverviewSource = .clicks
     /// The Registry sub-screen: how its list is ranked, what it is narrowed to, and which
     /// page is open. Selections like the period above, so they survive a tab switch.
     var registrySort: RegistrySort = .impressions
